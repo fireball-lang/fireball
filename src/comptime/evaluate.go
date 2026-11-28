@@ -187,7 +187,7 @@ func (e *Evaluator) evalExpr(expr ast.Expr, typ types.Type) (eval.Value, bool) {
 	module := ir.NewModule()
 	module.Path = file.Path
 
-	c := codegen.New(e.ctx, module, file, Arch, CallConv, true)
+	c := codegen.New(e.ctx, module, file, Arch, CallConv, true, false)
 	c.Types.ShallowMeta = true
 
 	val, err, ok := c.GenerateComptimeValue(expr, typ)

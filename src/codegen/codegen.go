@@ -31,7 +31,8 @@ type Codegen struct {
 	Ctx  *sema.Context
 	Sema *sema.FileData
 
-	CompTime bool
+	CompTime  bool
+	NoRedZone bool
 
 	scope       symbolScope
 	stringCount uint32
@@ -62,7 +63,7 @@ type functionData struct {
 	iface *types.Interface
 }
 
-func New(ctx *sema.Context, module *ir.Module, file *ast.File, arch abi.Arch, callConv abi.CallConv, compTime bool) *Codegen {
+func New(ctx *sema.Context, module *ir.Module, file *ast.File, arch abi.Arch, callConv abi.CallConv, compTime bool, noRedZone bool) *Codegen {
 	c := &Codegen{
 		Module: module,
 		Uid:    fmt.Sprintf("%08x", crc32.ChecksumIEEE([]byte(module.Path))),
@@ -73,7 +74,8 @@ func New(ctx *sema.Context, module *ir.Module, file *ast.File, arch abi.Arch, ca
 		Ctx:  ctx,
 		Sema: ctx.Files[file],
 
-		CompTime: compTime,
+		CompTime:  compTime,
+		NoRedZone: noRedZone,
 
 		Types:   &TypeCache{Arch: arch, Module: module, ShallowMeta: false},
 		Emitter: ir.Emitter{Module: module},
@@ -105,13 +107,13 @@ func New(ctx *sema.Context, module *ir.Module, file *ast.File, arch abi.Arch, ca
 	return c
 }
 
-func Generate(ctx *sema.Context, file *ast.File, arch abi.Arch, callConv abi.CallConv, path string, compTime bool) *ir.Module {
+func Generate(ctx *sema.Context, file *ast.File, arch abi.Arch, callConv abi.CallConv, path string, compTime bool, noRedZone bool) *ir.Module {
 	defer core.Scope()()
 
 	module := ir.NewModule()
 	module.Path = path
 
-	c := New(ctx, module, file, arch, callConv, compTime)
+	c := New(ctx, module, file, arch, callConv, compTime, noRedZone)
 
 	// Setup meta
 
@@ -732,7 +734,7 @@ func (c *Codegen) evalConstValue(file *ast.File, expr ast.Expr, typ types.Type, 
 	module := ir.NewModule()
 	module.Path = "__comptime__"
 
-	sub := New(c.Ctx, module, file, c.Arch, c.CallConv, true)
+	sub := New(c.Ctx, module, file, c.Arch, c.CallConv, true, false)
 	sub.substitutions = subs
 
 	return sub.GenerateComptimeValue(expr, typ)

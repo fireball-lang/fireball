@@ -22,6 +22,7 @@ type Profile struct {
 	Backend        Backend
 	Opt            uint8
 	PeepholePasses uint8
+	NoRedZone      bool
 	Debug          bool
 	Lto            bool
 	OutputIr       bool
@@ -72,6 +73,7 @@ type rawProfile struct {
 	Backend        *string `toml:"backend"`
 	Opt            *uint8  `toml:"opt"`
 	PeepholePasses *uint8  `toml:"peephole-passes"`
+	NoRedZone      *bool   `toml:"no-red-zone"`
 	Debug          *bool   `toml:"debug"`
 	Lto            *bool   `toml:"lto"`
 	OutputIr       *bool   `toml:"output-ir"`
@@ -226,6 +228,9 @@ func (p Profile) merge(raw rawProfile) (Profile, error) {
 	}
 	if raw.PeepholePasses != nil {
 		p.PeepholePasses = *raw.PeepholePasses
+	}
+	if raw.NoRedZone != nil {
+		p.NoRedZone = *raw.NoRedZone
 	}
 	if raw.Debug != nil {
 		p.Debug = *raw.Debug

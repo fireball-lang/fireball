@@ -281,6 +281,10 @@ func (w *writer) function(fun *ir.Function) error {
 
 	if fun.Flags&ir.Declare == 0 {
 		w.string(" uwtable")
+
+		if fun.NoRedZone {
+			w.string(" noredzone")
+		}
 	}
 
 	if fun.Meta().Valid() {

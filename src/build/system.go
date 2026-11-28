@@ -127,7 +127,7 @@ func (s *System) CompileProjectHierarchy(ctx *sema.Context, projMap map[string]*
 		}
 
 		name := getBuildFileName(file)
-		module := codegen.Generate(ctx, file.Ast, s.target.Arch, s.target.CallConv, file.Path, false)
+		module := codegen.Generate(ctx, file.Ast, s.target.Arch, s.target.CallConv, file.Path, false, s.profile.NoRedZone)
 
 		if module.IsEmpty() {
 			return nil
@@ -171,6 +171,7 @@ func (s *System) CompileEntrypoint(fn EntrypointFn) (string, error) {
 
 	fun := module.NewFunction(name, &ir.Signature{Returns: ir.I32}, nil)
 	fun.Flags = ir.DsoLocal
+	fun.NoRedZone = s.profile.NoRedZone
 
 	proj := fn(module, fun)
 

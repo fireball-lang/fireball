@@ -60,6 +60,8 @@ type Function struct {
 
 	GUIDMeta MetaRef
 
+	NoRedZone bool
+
 	Data any
 }
 
@@ -104,6 +106,8 @@ func (f *Function) ShallowClone() *Function {
 		ReturnAttributes: f.ReturnAttributes,
 		ParamValues:      f.ParamValues,
 		Blocks:           f.Blocks,
+		GUIDMeta:         f.GUIDMeta,
+		NoRedZone:        f.NoRedZone,
 		Data:             f.Data,
 	}
 }
