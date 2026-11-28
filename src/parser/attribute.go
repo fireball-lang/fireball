@@ -251,6 +251,10 @@ func (p *parser) parseIntrinsic() (i *ast.Intrinsic, recoverId int) {
 		i.Kind = ast.Memmove
 	case "memset":
 		i.Kind = ast.Memset
+	case "volatile_read":
+		i.Kind = ast.VolatileRead
+	case "volatile_write":
+		i.Kind = ast.VolatileWrite
 
 	default:
 		p.reportError(p.previous.Range, "invalid intrinsic name")

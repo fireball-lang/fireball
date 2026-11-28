@@ -143,7 +143,7 @@
 (repr_attribute "repr" @attribute)
 (repr_attribute layout: [ "Fireball" "C" "Packed" "Union" ] @attribute)
 (intrinsic_attribute "intrinsic" @attribute)
-(intrinsic_attribute kind: [ "syscall" "memcpy" "memmove" "memset" ] @attribute)
+(intrinsic_attribute kind: [ "syscall" "memcpy" "memmove" "memset" "volatile_read" "volatile_write" ] @attribute)
 (cfg_attribute "cfg" @attribute)
 (deprecated_attribute "deprecated" @attribute)
 

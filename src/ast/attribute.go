@@ -92,6 +92,8 @@ const (
 	Memcpy
 	Memmove
 	Memset
+	VolatileRead
+	VolatileWrite
 )
 
 func (i IntrinsicKind) String() string {
@@ -104,6 +106,10 @@ func (i IntrinsicKind) String() string {
 		return "memmove"
 	case Memset:
 		return "memset"
+	case VolatileRead:
+		return "volatile_read"
+	case VolatileWrite:
+		return "volatile_write"
 
 	default:
 		panic("ast.IntrinsicKind.String() - Invalid intrinsic")

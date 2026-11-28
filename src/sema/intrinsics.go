@@ -52,6 +52,25 @@ func (a *analyzer) CheckIntrinsic(f *ast.Func) {
 		a.IntrinsicExpectPrimitiveKind(kind, f.Params[1].Type, types.U8)
 		a.IntrinsicExpectPrimitiveKind(kind, f.Params[2].Type, types.U64)
 
+	case ast.VolatileRead:
+		a.IntrinsicExpectPrimitivePointerOrReference(kind, f.Returns, false)
+
+		if a.IntrinsicExpectParamCount(f, 1) {
+			return
+		}
+
+		a.IntrinsicExpectPointerOrReferenceToVoid(kind, f.Params[0].Type, false)
+
+	case ast.VolatileWrite:
+		a.IntrinsicExpectPrimitiveKind(kind, f.Returns, types.Void)
+
+		if a.IntrinsicExpectParamCount(f, 2) {
+			return
+		}
+
+		a.IntrinsicExpectPointerOrReferenceToVoid(kind, f.Params[0].Type, true)
+		a.IntrinsicExpectPrimitivePointerOrReference(kind, f.Params[1].Type, true)
+
 	default:
 		panic("sema.analyzer.CheckIntrinsic() - Invalid intrinsic")
 	}
@@ -100,4 +119,40 @@ func (a *analyzer) IntrinsicExpectPointer(kind ast.IntrinsicKind, t ast.Type) {
 	}
 
 	a.Error(t, "intrinsic '%s' expected pointer type, got '%s'", kind, typ)
+}
+
+func (a *analyzer) IntrinsicExpectPointerOrReferenceToVoid(kind ast.IntrinsicKind, t ast.Type, needsMutable bool) {
+	switch typ := a.sema.NodeTypes[t].(type) {
+	case *types.Pointer:
+		if needsMutable && !typ.Mutable {
+			a.Error(t, "intrinsic '%s' needs a mutable pointer", kind)
+		} else if typ.Pointee != types.PrimitiveVoid {
+			a.Error(t, "intrinsic '%s' needs a pointer to void, got a pointer to '%s'", kind, typ.Pointee)
+		}
+
+	case *types.Reference:
+		if needsMutable && !typ.Mutable {
+			a.Error(t, "intrinsic '%s' needs a mutable reference", kind)
+		} else if typ.Pointee != types.PrimitiveVoid {
+			a.Error(t, "intrinsic '%s' needs a reference to void, got a reference to '%s'", kind, typ.Pointee)
+		}
+
+	default:
+		a.Error(t, "intrinsic '%s' expected pointer or reference to void, got '%s'", kind, typ)
+	}
+}
+
+func (a *analyzer) IntrinsicExpectPrimitivePointerOrReference(kind ast.IntrinsicKind, t ast.Type, allowVoid bool) {
+	switch typ := a.sema.NodeTypes[t].(type) {
+	case *types.Primitive:
+		if !allowVoid && typ.Kind == types.Void {
+			a.Error(t, "intrinsic '%s' doesn't allow void type", kind)
+		}
+
+	case *types.Pointer, *types.Reference:
+		// NOP
+
+	default:
+		a.Error(t, "intrinsic '%s' expected a primitive, pointer or reference type, got '%s'", kind, typ)
+	}
 }

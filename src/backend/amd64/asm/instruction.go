@@ -6,6 +6,7 @@ type Flags uint8
 
 const (
 	FlagDeleted Flags = 1 << iota
+	FlagVolatile
 )
 
 type Instruction struct {

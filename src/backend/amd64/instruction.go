@@ -391,7 +391,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 			dstOff := b.layout.offsets[inst]
 			b.asm.Lea(asm.RDX, asm.RegDisp(asm.RBP, dstOff))
 			b.asm.Lea(asm.RCX, asm.RegDisp(asm.RAX, int32(fieldOffset)))
-			b.CopyMemory(asm.RDX, asm.RCX, fieldSize)
+			b.CopyMemory(asm.RDX, asm.RCX, fieldSize, false, false)
 		}
 
 	case *ir.InsertValue:
@@ -403,7 +403,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 
 		// Clone the existing aggregate into the destination slot
 		b.LoadAddress(inst.Value, asm.RCX)
-		b.CopyMemory(asm.RAX, asm.RCX, aggSize)
+		b.CopyMemory(asm.RAX, asm.RCX, aggSize, false, false)
 
 		// Compute offset of the field to overwrite
 		fieldOffset, elemType := b.CalculateAggregateOffset(inst.Type(), inst.Indices)
@@ -427,7 +427,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 		} else {
 			b.LoadAddress(inst.Element, asm.RDX)
 			b.asm.Lea(asm.RCX, fieldDest)
-			b.CopyMemory(asm.RCX, asm.RDX, fieldSize)
+			b.CopyMemory(asm.RCX, asm.RDX, fieldSize, false, false)
 		}
 
 	// Memory access and addressing instructions
@@ -441,11 +441,15 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 
 		// Floating point type
 		if mode := getFloatMode(inst.Type()); mode != none {
+			flags := b.asm.WithVolatile(inst.Volatile)
+
 			if mode == f32 {
 				b.asm.Movss(asm.XMM0, asm.Ptr(asm.RCX))
 			} else {
 				b.asm.Movsd(asm.XMM0, asm.Ptr(asm.RCX))
 			}
+
+			b.asm.Flags = flags
 
 			b.StoreResult(inst, asm.RAX, asm.XMM0)
 			break
@@ -463,31 +467,32 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 		}
 
 		if isInt {
+			flags := b.asm.WithVolatile(inst.Volatile)
+
 			switch size {
 			case 1:
 				b.asm.Movzx8(asm.RAX, asm.Ptr(asm.RCX))
-				b.StoreResult(inst, asm.RAX, asm.XMM0)
 			case 2:
 				b.asm.Movzx16(asm.RAX, asm.Ptr(asm.RCX))
-				b.StoreResult(inst, asm.RAX, asm.XMM0)
 			case 4:
 				b.asm.Mov32(asm.RAX, asm.Ptr(asm.RCX))
-				b.StoreResult(inst, asm.RAX, asm.XMM0)
 			case 8:
 				b.asm.Mov(asm.RAX, asm.Ptr(asm.RCX))
-				b.StoreResult(inst, asm.RAX, asm.XMM0)
 
 			default:
 				panic("amd64.backend.GenerateInstruction(): ir.Load - Invalid integer size")
 			}
 
+			b.asm.Flags = flags
+
+			b.StoreResult(inst, asm.RAX, asm.XMM0)
 			break
 		}
 
 		// Aggregate type
 		off := b.layout.offsets[inst]
 		b.asm.Lea(asm.RAX, asm.RegDisp(asm.RBP, off))
-		b.CopyMemory(asm.RAX, asm.RCX, size)
+		b.CopyMemory(asm.RAX, asm.RCX, size, false, inst.Volatile)
 
 	case *ir.Store:
 		// Load pointer into RCX
@@ -496,7 +501,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 		// Zero initializer / Null
 		switch inst.Value.(type) {
 		case *ir.ZeroInitializer, *ir.Null:
-			b.ZeroMemory(asm.RCX, inst.Value.Type().Info().Size)
+			b.ZeroMemory(asm.RCX, inst.Value.Type().Info().Size, inst.Volatile)
 			return
 		}
 
@@ -504,12 +509,15 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 		if mode := getFloatMode(inst.Value.Type()); mode != none {
 			b.LoadOperand(inst.Value, asm.RAX, asm.XMM0)
 
+			flags := b.asm.WithVolatile(inst.Volatile)
+
 			if mode == f32 {
 				b.asm.Movss(asm.Ptr(asm.RCX), asm.XMM0)
 			} else {
 				b.asm.Movsd(asm.Ptr(asm.RCX), asm.XMM0)
 			}
 
+			b.asm.Flags = flags
 			break
 		}
 
@@ -525,30 +533,31 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 		}
 
 		if isInt {
+			b.LoadOperand(inst.Value, asm.RAX, asm.XMM0)
+
+			flags := b.asm.WithVolatile(inst.Volatile)
+
 			switch size {
 			case 1:
-				b.LoadOperand(inst.Value, asm.RAX, asm.XMM0)
 				b.asm.Mov8(asm.Ptr(asm.RCX), asm.RAX)
 			case 2:
-				b.LoadOperand(inst.Value, asm.RAX, asm.XMM0)
 				b.asm.Mov16(asm.Ptr(asm.RCX), asm.RAX)
 			case 4:
-				b.LoadOperand(inst.Value, asm.RAX, asm.XMM0)
 				b.asm.Mov32(asm.Ptr(asm.RCX), asm.RAX)
 			case 8:
-				b.LoadOperand(inst.Value, asm.RAX, asm.XMM0)
 				b.asm.Mov(asm.Ptr(asm.RCX), asm.RAX)
 
 			default:
 				panic("amd64.backend.GenerateInstruction(): ir.Store - Invalid integer size")
 			}
 
+			b.asm.Flags = flags
 			break
 		}
 
 		// Aggregate type
 		b.LoadAddress(inst.Value, asm.RAX)
-		b.CopyMemory(asm.RCX, asm.RAX, size)
+		b.CopyMemory(asm.RCX, asm.RAX, size, inst.Volatile, false)
 
 	case *ir.GetElementPtrConst:
 		b.LoadOperand(inst.Pointer, asm.RAX, asm.XMM0)
@@ -1012,7 +1021,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 			dstOff := b.layout.offsets[inst]
 			b.asm.Lea(asm.RAX, asm.RegDisp(asm.RBP, dstOff))
 			b.LoadAddress(inst.IfFalse, asm.RCX)
-			b.CopyMemory(asm.RAX, asm.RCX, size)
+			b.CopyMemory(asm.RAX, asm.RCX, size, false, false)
 		}
 
 		b.asm.Jmp(asm.LabelOp(endLabel))
@@ -1026,7 +1035,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 			dstOff := b.layout.offsets[inst]
 			b.asm.Lea(asm.RAX, asm.RegDisp(asm.RBP, dstOff))
 			b.LoadAddress(inst.IfTrue, asm.RCX)
-			b.CopyMemory(asm.RAX, asm.RCX, size)
+			b.CopyMemory(asm.RAX, asm.RCX, size, false, false)
 		}
 
 		// End
@@ -1158,7 +1167,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 			} else {
 				b.LoadAddress(sa.val, asm.R10)
 				b.asm.Lea(asm.RAX, asm.RegDisp(asm.RSP, sa.offset))
-				b.CopyMemory(asm.RAX, asm.R10, sa.size)
+				b.CopyMemory(asm.RAX, asm.R10, sa.size, false, false)
 			}
 		}
 
@@ -1544,7 +1553,7 @@ func (b *backend) ResolvePhis(from *ir.Block, to *ir.Block) {
 			} else {
 				b.asm.Lea(asm.RAX, asm.RegDisp(asm.RSP, tempOff))
 				b.asm.Lea(asm.RCX, asm.RegDisp(asm.RBP, srcOff))
-				b.CopyMemory(asm.RAX, asm.RCX, size)
+				b.CopyMemory(asm.RAX, asm.RCX, size, false, false)
 			}
 		}
 	}
@@ -1587,7 +1596,7 @@ func (b *backend) ResolvePhis(from *ir.Block, to *ir.Block) {
 				b.LoadAddress(item.val, asm.RCX)
 			}
 
-			b.CopyMemory(asm.RAX, asm.RCX, size)
+			b.CopyMemory(asm.RAX, asm.RCX, size, false, false)
 		}
 	}
 
@@ -1988,43 +1997,65 @@ func (b *backend) StoreUpTo8(base asm.Operand, off int32, reg asm.Operand, size 
 	}
 }
 
-func (b *backend) CopyMemory(dstReg, srcReg asm.Operand, size uint32) {
+func (b *backend) CopyMemory(dstReg, srcReg asm.Operand, size uint32, volatileDst, volatileSrc bool) {
 	var off int32 = 0
 
 	for size >= 8 {
+		flags := b.asm.WithVolatile(volatileSrc)
 		b.asm.Mov(asm.R11, asm.RegDisp(srcReg, off))
+		b.asm.Flags = flags
+
+		flags = b.asm.WithVolatile(volatileDst)
 		b.asm.Mov(asm.RegDisp(dstReg, off), asm.R11)
+		b.asm.Flags = flags
 
 		off += 8
 		size -= 8
 	}
 
 	if size >= 4 {
+		flags := b.asm.WithVolatile(volatileSrc)
 		b.asm.Mov32(asm.R11, asm.RegDisp(srcReg, off))
+		b.asm.Flags = flags
+
+		flags = b.asm.WithVolatile(volatileDst)
 		b.asm.Mov32(asm.RegDisp(dstReg, off), asm.R11)
+		b.asm.Flags = flags
 
 		off += 4
 		size -= 4
 	}
 
 	if size >= 2 {
+		flags := b.asm.WithVolatile(volatileSrc)
 		b.asm.Movzx16(asm.R11, asm.RegDisp(srcReg, off))
+		b.asm.Flags = flags
+
+		flags = b.asm.WithVolatile(volatileDst)
 		b.asm.Mov16(asm.RegDisp(dstReg, off), asm.R11)
+		b.asm.Flags = flags
 
 		off += 2
 		size -= 2
 	}
 
 	if size == 1 {
+		flags := b.asm.WithVolatile(volatileSrc)
 		b.asm.Movzx8(asm.R11, asm.RegDisp(srcReg, off))
+		b.asm.Flags = flags
+
+		flags = b.asm.WithVolatile(volatileDst)
 		b.asm.Mov8(asm.RegDisp(dstReg, off), asm.R11)
+		b.asm.Flags = flags
 	}
 }
 
-func (b *backend) ZeroMemory(base asm.Operand, size uint32) {
+func (b *backend) ZeroMemory(base asm.Operand, size uint32, volatile bool) {
 	var off int32 = 0
 
 	b.asm.Xor(asm.R11, asm.R11)
+
+	flags := b.asm.WithVolatile(volatile)
 
 	for size >= 8 {
 		b.asm.Mov(asm.RegDisp(base, off), asm.R11)
@@ -2050,6 +2081,8 @@ func (b *backend) ZeroMemory(base asm.Operand, size uint32) {
 	if size == 1 {
 		b.asm.Mov8(asm.RegDisp(base, off), asm.R11)
 	}
+
+	b.asm.Flags = flags
 }
 
 func isPureFloat(typ ir.Type) bool {

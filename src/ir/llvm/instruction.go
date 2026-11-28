@@ -143,12 +143,18 @@ func (w *writer) instruction(in ir.Instruction) {
 
 	case *ir.Load:
 		w.string("load ")
+		if in.Volatile {
+			w.string("volatile ")
+		}
 		w.typ(in.Typ)
 		w.string(", ")
 		w.typValue(in.Pointer)
 
 	case *ir.Store:
 		w.string("store ")
+		if in.Volatile {
+			w.string("volatile ")
+		}
 		w.typValue(in.Value)
 		w.string(", ")
 		w.typValue(in.Pointer)

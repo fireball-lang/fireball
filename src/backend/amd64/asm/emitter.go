@@ -13,6 +13,8 @@ type Emitter struct {
 	instructions []Instruction
 	nextLabelID  uint32
 	labelSymbols map[uint32]*obj.Symbol
+
+	Flags Flags
 }
 
 func NewEmitter() *Emitter {
@@ -29,6 +31,18 @@ func (e *Emitter) Reset() {
 	e.instructions = e.instructions[:0]
 	clear(e.labelSymbols)
 	e.nextLabelID = 0
+
+	e.Flags = 0
+}
+
+func (e *Emitter) WithVolatile(volatile bool) Flags {
+	old := e.Flags
+
+	if volatile {
+		e.Flags |= FlagVolatile
+	}
+
+	return old
 }
 
 // Labels & Alignment
@@ -805,6 +819,7 @@ func (e *Emitter) emit1(op Opcode, size uint8, arg0 Operand) {
 
 	e.instructions = append(e.instructions, Instruction{
 		Op:      op,
+		Flags:   e.Flags,
 		NumArgs: 1,
 		Args:    [3]Operand{arg0},
 	})
@@ -820,6 +835,7 @@ func (e *Emitter) emit2(op Opcode, size uint8, arg0, arg1 Operand) {
 
 	e.instructions = append(e.instructions, Instruction{
 		Op:      op,
+		Flags:   e.Flags,
 		NumArgs: 2,
 		Args:    [3]Operand{arg0, arg1},
 	})

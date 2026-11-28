@@ -71,3 +71,81 @@ func memsetPartial() bool {
 
 	return buf[0] == 1 && buf[1] == 1 && buf[2] == 9 && buf[3] == 9;
 }
+
+// ── volatile read/write ───────────────────────────────────────────────────────
+
+#[intrinsic(volatile_read)]
+func volatileReadU8(ref: &void) u8;
+
+#[intrinsic(volatile_read)]
+func volatileReadU32(ref: &void) u32;
+
+#[intrinsic(volatile_read)]
+func volatileReadU64(ref: &void) u64;
+
+#[intrinsic(volatile_read)]
+func volatileReadF32(ref: &void) f32;
+
+#[intrinsic(volatile_write)]
+func volatileWriteU8(ref: mut &void, value: u8);
+
+#[intrinsic(volatile_write)]
+func volatileWriteU32(ref: mut &void, value: u32);
+
+#[intrinsic(volatile_write)]
+func volatileWriteU64(ref: mut &void, value: u64);
+
+#[intrinsic(volatile_write)]
+func volatileWriteF32(ref: mut &void, value: f32);
+
+#[test("volatile read/write round trip")]
+func volatileRoundTrip() bool {
+	var value: u32 = 0;
+
+	volatileWriteU32(&value, 42);
+
+	return value == 42 && volatileReadU32(&value) == 42;
+}
+
+#[test("volatile write through reference variable")]
+func volatileThroughReference() bool {
+	var value: u32 = 0;
+	var ref: mut &u32 = &value;
+
+	volatileWriteU32(ref, 7);
+
+	return value == 7 && volatileReadU32(ref) == 7;
+}
+
+#[test("volatile read observes normal writes")]
+func volatileObservesNormalWrites() bool {
+	var value: u32 = 5;
+
+	if (volatileReadU32(&value) != 5) {
+		return false;
+	}
+
+	value = 6;
+	return volatileReadU32(&value) == 6;
+}
+
+#[test("volatile read/write widths")]
+func volatileWidths() bool {
+	var small: u8 = 0;
+	var large: u64 = 0;
+
+	volatileWriteU8(&small, 0xAB);
+	volatileWriteU64(&large, 0x1122334455667788);
+
+	return small == 0xAB && volatileReadU8(&small) == 0xAB &&
+		large == 0x1122334455667788 && volatileReadU64(&large) == 0x1122334455667788;
+}
+
+#[test("volatile float round trip")]
+func volatileFloat() bool {
+	var value: f32 = 0.0f;
+
+	volatileWriteF32(&value, 1.5f);
+
+	return value == 1.5f && volatileReadF32(&value) == 1.5f;
+}

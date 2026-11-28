@@ -447,8 +447,23 @@ func (e *Emitter) Load(typ Type, pointer Value) Instruction {
 	assertSimpleType(pointer.Type(), PointerKind)
 
 	return e.emit(&Load{
-		Typ:     typ,
-		Pointer: pointer,
+		Volatile: false,
+		Typ:      typ,
+		Pointer:  pointer,
+	})
+}
+
+func (e *Emitter) LoadVolatile(typ Type, pointer Value) Instruction {
+	if e.skip {
+		return dummy
+	}
+
+	assertSimpleType(pointer.Type(), PointerKind)
+
+	return e.emit(&Load{
+		Volatile: true,
+		Typ:      typ,
+		Pointer:  pointer,
 	})
 }
 
@@ -460,8 +475,23 @@ func (e *Emitter) Store(value, pointer Value) Instruction {
 	assertSimpleType(pointer.Type(), PointerKind)
 
 	return e.emit(&Store{
-		Value:   value,
-		Pointer: pointer,
+		Volatile: false,
+		Value:    value,
+		Pointer:  pointer,
+	})
+}
+
+func (e *Emitter) StoreVolatile(value, pointer Value) Instruction {
+	if e.skip {
+		return dummy
+	}
+
+	assertSimpleType(pointer.Type(), PointerKind)
+
+	return e.emit(&Store{
+		Volatile: true,
+		Value:    value,
+		Pointer:  pointer,
 	})
 }
 

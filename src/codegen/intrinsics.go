@@ -69,6 +69,18 @@ func (c *Codegen) EmitIntrinsic(kind ast.IntrinsicKind, typ *types.Func, args []
 
 		return c.Emitter.Call(fun.Signature, fun, values)
 
+	case ast.VolatileRead:
+		irTyp := c.Types.Get(typ.Returns)
+		ptr := c.LoadImplicitCast(args[0], typ.Params[0])
+
+		return c.Emitter.LoadVolatile(irTyp, ptr)
+
+	case ast.VolatileWrite:
+		ptr := c.LoadImplicitCast(args[0], typ.Params[0])
+		value := c.LoadImplicitCast(args[1], typ.Params[1])
+
+		return c.Emitter.StoreVolatile(value, ptr)
+
 	default:
 		panic("codegen.Codegen.EmitIntrinsic() - Invalid intrinsic")
 	}

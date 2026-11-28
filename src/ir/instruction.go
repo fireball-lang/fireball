@@ -589,8 +589,9 @@ func (a *Alloca) Values() iter.Seq[Value] {
 type Load struct {
 	baseInstruction
 
-	Typ     Type
-	Pointer Value
+	Volatile bool
+	Typ      Type
+	Pointer  Value
 }
 
 func (l *Load) Type() Type {
@@ -606,8 +607,9 @@ func (l *Load) Values() iter.Seq[Value] {
 type Store struct {
 	baseVoidInstruction
 
-	Value   Value
-	Pointer Value
+	Volatile bool
+	Value    Value
+	Pointer  Value
 }
 
 func (s *Store) Values() iter.Seq[Value] {

@@ -129,6 +129,9 @@ func ruleFoldReadModifyWriteMem(instructions []Instruction, i int) bool {
 	if inst.Op != OcMov && inst.Op != OcMov32 {
 		return false
 	}
+	if inst.Flags&FlagVolatile != 0 {
+		return false
+	}
 	if !inst.Args[0].IsReg() || !inst.Args[1].IsMem() {
 		return false
 	}
@@ -187,7 +190,7 @@ func ruleFoldReadModifyWriteMem(instructions []Instruction, i int) bool {
 	}
 	next2 := &instructions[next2I]
 
-	if next2.Op != inst.Op {
+	if next2.Op != inst.Op || next2.Flags&FlagVolatile != 0 {
 		return false
 	}
 	if !next2.Args[0].IsMem() || next2.Args[0] != mem {
@@ -214,6 +217,9 @@ func ruleFoldReadModifyWriteMem(instructions []Instruction, i int) bool {
 func ruleFoldMemIntoAluSrc(instructions []Instruction, i int) bool {
 	inst := &instructions[i]
 	if inst.Op != OcMov && inst.Op != OcMov32 {
+		return false
+	}
+	if inst.Flags&FlagVolatile != 0 {
 		return false
 	}
 	if !inst.Args[0].IsReg() || !inst.Args[1].IsMem() {
@@ -682,6 +688,9 @@ func ruleDeadStoreAfterStore(instructions []Instruction, i int) bool {
 	if inst.Op != OcMov && inst.Op != OcMov32 {
 		return false
 	}
+	if inst.Flags&FlagVolatile != 0 {
+		return false
+	}
 	if !inst.Args[0].IsMem() || !inst.Args[1].IsReg() {
 		return false
 	}
@@ -712,6 +721,9 @@ func ruleRedundantLoadAfterLoad(instructions []Instruction, i int) bool {
 	if inst.Op != OcMov && inst.Op != OcMov32 {
 		return false
 	}
+	if inst.Flags&FlagVolatile != 0 {
+		return false
+	}
 	if !inst.Args[0].IsReg() || !inst.Args[1].IsMem() {
 		return false
 	}
@@ -725,7 +737,7 @@ func ruleRedundantLoadAfterLoad(instructions []Instruction, i int) bool {
 	}
 
 	next := nextActive(instructions, i, false)
-	if next == nil || next.Op != inst.Op {
+	if next == nil || next.Op != inst.Op || next.Flags&FlagVolatile != 0 {
 		return false
 	}
 
@@ -748,6 +760,9 @@ func ruleRedundantStoreLoad(instructions []Instruction, i int) bool {
 	if inst.Op != OcMov && inst.Op != OcMov32 && inst.Op != OcMovss && inst.Op != OcMovsd {
 		return false
 	}
+	if inst.Flags&FlagVolatile != 0 {
+		return false
+	}
 
 	if !inst.Args[0].IsMem() || (!inst.Args[1].IsReg() && !inst.Args[1].IsXmm()) {
 		return false
@@ -760,7 +775,7 @@ func ruleRedundantStoreLoad(instructions []Instruction, i int) bool {
 	next := &instructions[nextI]
 
 	// Must be identical opcode (same width and type)
-	if next.Op != inst.Op {
+	if next.Op != inst.Op || next.Flags&FlagVolatile != 0 {
 		return false
 	}
 
@@ -790,6 +805,9 @@ func ruleStoreLoadForwardNarrow(instructions []Instruction, i int) bool {
 	if inst.Op != OcMov8 && inst.Op != OcMov16 {
 		return false
 	}
+	if inst.Flags&FlagVolatile != 0 {
+		return false
+	}
 	if !inst.Args[0].IsMem() || !inst.Args[1].IsReg() {
 		return false
 	}
@@ -801,7 +819,11 @@ func ruleStoreLoadForwardNarrow(instructions []Instruction, i int) bool {
 	if nextI == -1 {
 		return false
 	}
+
 	next := &instructions[nextI]
+	if next.Flags&FlagVolatile != 0 {
+		return false
+	}
 
 	// Match 8-bit or 16-bit stores followed by zero/sign extensions
 	isMatch := false
@@ -841,12 +863,15 @@ func ruleStoreLoadDifferentReg(instructions []Instruction, i int) bool {
 	if inst.Op != OcMov && inst.Op != OcMov32 && inst.Op != OcMovss && inst.Op != OcMovsd {
 		return false
 	}
+	if inst.Flags&FlagVolatile != 0 {
+		return false
+	}
 	if !inst.Args[0].IsMem() || (!inst.Args[1].IsReg() && !inst.Args[1].IsXmm()) {
 		return false
 	}
 
 	next := nextActive(instructions, i, false)
-	if next == nil || next.Op != inst.Op {
+	if next == nil || next.Op != inst.Op || next.Flags&FlagVolatile != 0 {
 		return false
 	}
 
