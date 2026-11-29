@@ -191,7 +191,7 @@ func buildProject(proj *project.Project, ctx *sema.Context, projMap map[string]*
 		return "", fmt.Errorf("unknown profile: '%s'", profileName)
 	}
 
-	system, err := build.Init(proj.Path, profile)
+	system, err := build.Init(proj.Path, proj.Config, profile)
 	if err != nil {
 		return "", err
 	}

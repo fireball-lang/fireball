@@ -29,7 +29,9 @@ type EntrypointFn func(module *ir.Module, fun *ir.Function) *project.Project
 type System struct {
 	toolchain toolchain.Toolchain
 	target    toolchain.Target
-	profile   project.Profile
+
+	cfg     project.Config
+	profile project.Profile
 
 	profilePath string
 
@@ -42,7 +44,7 @@ type System struct {
 	mainBuildPath string
 }
 
-func Init(path string, profile project.Profile) (*System, error) {
+func Init(path string, cfg project.Config, profile project.Profile) (*System, error) {
 	defer core.Scope()()
 
 	tc, err := toolchain.Validate()
@@ -71,6 +73,7 @@ func Init(path string, profile project.Profile) (*System, error) {
 
 	return &System{
 		toolchain:   tc,
+		cfg:         cfg,
 		target:      target,
 		profile:     profile,
 		profilePath: filepath.Join(path, "build", target.Name, profile.Name),
@@ -221,7 +224,7 @@ func (s *System) Link(objFilePaths []string) (string, error) {
 		libc = new(lib)
 	}
 
-	if err := toolchain.Link(s.toolchain, objFilePaths, exeFilePath, s.profile.Opt, s.target, libc, s.libPaths, s.libs); err != nil {
+	if err := toolchain.Link(s.toolchain, objFilePaths, exeFilePath, s.profile.Opt, s.target, libc, s.libPaths, s.libs, s.cfg.LinkArgs); err != nil {
 		return "", err
 	}
 

@@ -64,6 +64,8 @@ type Config struct {
 	LibPaths []string
 	Libs     []string
 
+	LinkArgs []string
+
 	Profiles     map[string]Profile
 	Dependencies []Dependency
 }
@@ -87,6 +89,8 @@ type rawConfig struct {
 
 	LibPaths []string `toml:"lib-paths"`
 	Libs     []string `toml:"libs"`
+
+	LinkArgs []string `toml:"link-args"`
 
 	Profiles     map[string]rawProfile `toml:"profile"`
 	Dependencies []Dependency          `toml:"dependency"`
@@ -133,6 +137,7 @@ func readConfig(path string) (Config, error) {
 		LibC:     raw.LibC,
 		LibPaths: raw.LibPaths,
 		Libs:     raw.Libs,
+		LinkArgs: raw.LinkArgs,
 		Profiles: map[string]Profile{
 			"debug": {
 				Name:           "debug",

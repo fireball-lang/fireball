@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-func Link(tc Toolchain, inputs []string, output string, opt uint8, target Target, libc *LibC, libPaths []string, libs []string) error {
+func Link(tc Toolchain, inputs []string, output string, opt uint8, target Target, libc *LibC, libPaths []string, libs []string, args []string) error {
 	defer core.Scope()()
 
 	cmd := exec.Command(tc.Lld, "-o", output)
@@ -49,6 +49,8 @@ func Link(tc Toolchain, inputs []string, output string, opt uint8, target Target
 	for _, lib := range libs {
 		cmd.Args = append(cmd.Args, "-l"+lib)
 	}
+
+	cmd.Args = append(cmd.Args, args...)
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
