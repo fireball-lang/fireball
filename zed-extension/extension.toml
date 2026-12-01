@@ -8,7 +8,7 @@ repository = "https://github.com/MineGame159/fireball"
 
 [grammars.fireball]
 repository = "https://github.com/fireball-lang/tree-sitter-fireball"
-rev = "0082d85cb2739eb9744e1118999003cdbaacb6ae"
+rev = "bfab122711117720f140e8db498afc421bdc3807"
 
 [language_servers.fireball]
 name = "Fireball"

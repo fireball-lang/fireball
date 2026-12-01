@@ -88,6 +88,12 @@ func (hi *highlighter) VisitSliceType(s *ast.SliceType) int {
 	return 0
 }
 
+func (hi *highlighter) VisitVariadicType(v *ast.VariadicType) int {
+	hi.VisitType(v.Type)
+
+	return 0
+}
+
 func (hi *highlighter) VisitBadType(_ *ast.BadType) int {
 	return 0
 }

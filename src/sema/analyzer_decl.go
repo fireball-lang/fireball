@@ -498,7 +498,7 @@ func instanceSignatureMatches(in *types.Func, concrete *types.Func) bool {
 		concreteParams = concreteParams[1:]
 	}
 
-	if len(inParams) != len(concreteParams) || in.VarArgs != concrete.VarArgs {
+	if len(inParams) != len(concreteParams) || in.Variadic != concrete.Variadic || in.VarArgs != concrete.VarArgs {
 		return false
 	}
 
@@ -703,15 +703,19 @@ func (a *analyzer) VisitFuncInner(f *ast.Func, typ *types.Func, receiverTyp type
 	}
 
 	for _, param := range f.Params {
-		typ := typ.Params[paramI]
+		paramTyp := typ.Params[paramI]
 		paramI++
+
+		if _, ok := param.Type.(*ast.VariadicType); ok && (paramI < len(typ.Params) || f.VarArgs) {
+			a.Error(param.Name, "only the last parameter can be variadic")
+		}
 
 		symbol := symbols.Symbol{
 			Kind:   symbols.Param,
 			Public: true,
 			Name:   param.Name.Token.Text,
 			Node:   param,
-			Type:   typ,
+			Type:   paramTyp,
 		}
 
 		if !a.locals.Add(symbol) {

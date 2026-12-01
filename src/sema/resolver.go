@@ -227,7 +227,12 @@ func (r *resolver) ResolveMethod(f *ast.Func, okType bool, typ, methodTyp types.
 		t.Params = append(t.Params, &types.Reference{Mutable: f.Receiver.Mutable, Pointee: methodTyp})
 	}
 
-	for _, param := range f.Params {
+	for i, param := range f.Params {
+		if _, ok := param.Type.(*ast.VariadicType); ok && i == len(f.Params)-1 {
+			t.Variadic = true
+			t.VarArgs = false
+		}
+
 		typ := r.ResolveAndAnalyzeType(param.Type)
 
 		if types.IsNonValue(typ) {

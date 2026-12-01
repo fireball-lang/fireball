@@ -9,14 +9,14 @@ import (
 
 func (p *parser) canStartType() bool {
 	switch p.current.Kind {
-	case lexer.Mut, lexer.Identifier, lexer.LeftBracket, lexer.LeftParen, lexer.Ampersand, lexer.Star, lexer.Func, lexer.QuestionMark:
+	case lexer.Mut, lexer.Identifier, lexer.LeftBracket, lexer.LeftParen, lexer.Ampersand, lexer.Star, lexer.Func, lexer.QuestionMark, lexer.DotDotDot:
 		return true
 	default:
 		return false
 	}
 }
 
-func (p *parser) parseType() (ast.Type, int) {
+func (p *parser) parseType(allowsVariadic bool) (ast.Type, int) {
 	switch p.current.Kind {
 	case lexer.Mut:
 		if p.next.Kind == lexer.Ampersand {
@@ -46,12 +46,24 @@ func (p *parser) parseType() (ast.Type, int) {
 		return p.parseFuncType()
 	case lexer.QuestionMark:
 		return p.parseOptionType()
+	case lexer.DotDotDot:
+		if allowsVariadic {
+			return p.parseVariadicType()
+		}
+
+		b := &ast.BadType{}
+		b.Range_ = p.current.Range
+		return b, p.error("variadic type cannot be used here")
 
 	default:
 		b := &ast.BadType{}
 		b.Range_ = p.current.Range
 		return b, p.error("expected type")
 	}
+}
+
+func (p *parser) parseTypeNonVariadic() (ast.Type, int) {
+	return p.parseType(false)
 }
 
 func (p *parser) parseIdentifierType() (ast.Type, int) {
@@ -198,7 +210,7 @@ func (p *parser) parseArrayType() (a *ast.ArrayType, recoverId int) {
 	}
 
 	// Type
-	if a.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if a.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -221,7 +233,7 @@ func (p *parser) parseTupleType() (t *ast.TupleType, recoverId int) {
 
 	// Types
 	myRecoverId := p.pushRecoverPoint(lexer.RightParen)
-	t.Types, recoverId = parseCommaList(p, lexer.Comma, lexer.RightParen, p.parseType)
+	t.Types, recoverId = parseCommaList(p, lexer.Comma, lexer.RightParen, p.parseTypeNonVariadic)
 	p.popRecoverPoint()
 
 	if recoverId >= 0 {
@@ -261,7 +273,7 @@ func (p *parser) parseReferenceType() (t *ast.ReferenceType, recoverId int) {
 	}
 
 	// Pointee
-	if t.Pointee, recoverId = p.parseType(); recoverId >= 0 {
+	if t.Pointee, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -289,7 +301,7 @@ func (p *parser) parsePointerType() (t *ast.PointerType, recoverId int) {
 	}
 
 	// Pointee
-	if t.Pointee, recoverId = p.parseType(); recoverId >= 0 {
+	if t.Pointee, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -342,7 +354,7 @@ func (p *parser) parseOptionType() (o *ast.OptionType, recoverId int) {
 	}
 
 	// Type
-	if o.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if o.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -379,7 +391,33 @@ func (p *parser) parseSliceType() (s *ast.SliceType, recoverId int) {
 	}
 
 	// Type
-	if s.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if s.Type, recoverId = p.parseType(false); recoverId >= 0 {
+		return
+	}
+
+	return
+}
+
+func (p *parser) parseVariadicType() (v *ast.VariadicType, recoverId int) {
+	v = &ast.VariadicType{}
+	v.Range_.Start = p.current.Range.Start
+	defer func() {
+		v.Range_.End = p.previous.Range.End
+
+		if core.IsNil(v.Type) {
+			v.Type = p.badType()
+		}
+	}()
+
+	recoverId = -1
+
+	// '...'
+	if recoverId = p.expect(lexer.DotDotDot, "expected '...'"); recoverId >= 0 {
+		return
+	}
+
+	// Type
+	if v.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 

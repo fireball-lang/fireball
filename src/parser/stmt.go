@@ -128,7 +128,7 @@ func (p *parser) parseVar() (v *ast.Var, recoverId int) {
 	if p.current.Kind == lexer.Colon {
 		p.advance()
 
-		v.Type, recoverId = p.parseType()
+		v.Type, recoverId = p.parseType(false)
 	}
 
 	p.popRecoverPoint()

@@ -92,7 +92,7 @@ func (p *parser) parseTypeAlias(documentation []*ast.Leaf, attributes []ast.Attr
 	}
 
 	// Type
-	if t.Type, recoverId = p.parseType(); recoverId > 0 {
+	if t.Type, recoverId = p.parseType(false); recoverId > 0 {
 		return
 	}
 
@@ -207,7 +207,7 @@ func (p *parser) parseField() (f *ast.Field, recoverId int) {
 	}
 
 	// Type
-	if f.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if f.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -246,7 +246,7 @@ func (p *parser) parseEnum(documentation []*ast.Leaf, attributes []ast.Attribute
 		p.advance()
 
 		// Type
-		if e.Type, recoverId = p.parseType(); recoverId >= 0 {
+		if e.Type, recoverId = p.parseType(false); recoverId >= 0 {
 			return
 		}
 	}
@@ -473,7 +473,7 @@ func (p *parser) parseUnionCaseField() (u *ast.UnionCaseField, recoverId int) {
 	}
 
 	// Type
-	if u.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if u.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -602,7 +602,7 @@ func (p *parser) parseImpl(documentation []*ast.Leaf, attributes []ast.Attribute
 	}
 
 	// Type
-	if i.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if i.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -718,7 +718,7 @@ func (p *parser) parseAssociatedType(documentation []*ast.Leaf, attributes []ast
 		}
 
 		// Type
-		if a.Type, recoverId = p.parseType(); recoverId >= 0 {
+		if a.Type, recoverId = p.parseType(false); recoverId >= 0 {
 			return
 		}
 	}
@@ -766,7 +766,7 @@ func (p *parser) parseAssociatedConst(documentation []*ast.Leaf, attributes []as
 	}
 
 	// Type
-	if a.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if a.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -827,7 +827,7 @@ func (p *parser) parseConst(documentation []*ast.Leaf, attributes []ast.Attribut
 	}
 
 	// Type
-	if c.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if c.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -882,7 +882,7 @@ func (p *parser) parseGlobalVar(documentation []*ast.Leaf, attributes []ast.Attr
 	}
 
 	// Type
-	if g.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if g.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -1039,7 +1039,7 @@ func (p *parser) parseFuncSignature(allowReceiver, paramNameRequired bool) (rece
 	// Returns
 	if p.canStartType() {
 		myRecoverId := p.pushRecoverPoint(lexer.LeftBrace)
-		returns, recoverId = p.parseType()
+		returns, recoverId = p.parseType(false)
 		p.popRecoverPoint()
 
 		if recoverId >= 0 {
@@ -1082,7 +1082,7 @@ func (p *parser) parseReceiver() (r *ast.Receiver, recoverId int) {
 }
 
 func (p *parser) parseFuncParam(nameRequired bool) (param *ast.Param, recoverId int) {
-	if p.current.Kind == lexer.DotDotDot {
+	if p.current.Kind == lexer.DotDotDot && (nameRequired || p.next.Kind == lexer.RightParen || p.next.Kind == lexer.Comma) {
 		param = &ast.Param{}
 		param.Name = &ast.Leaf{Token: p.advance()}
 		param.Range_ = p.previous.Range
@@ -1116,7 +1116,7 @@ func (p *parser) parseFuncParam(nameRequired bool) (param *ast.Param, recoverId 
 	}
 
 	// Type
-	if param.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if param.Type, recoverId = p.parseType(true); recoverId >= 0 {
 		return
 	}
 
@@ -1172,7 +1172,7 @@ func (p *parser) parseTypeParam() (param *ast.TypeParam, recoverId int) {
 		// Type
 		var constraint ast.Type
 
-		constraint, recoverId = p.parseType()
+		constraint, recoverId = p.parseType(false)
 		param.Constraints = append(param.Constraints, constraint)
 		if recoverId >= 0 {
 			return
@@ -1183,7 +1183,7 @@ func (p *parser) parseTypeParam() (param *ast.TypeParam, recoverId int) {
 			p.advance()
 
 			// Type
-			constraint, recoverId = p.parseType()
+			constraint, recoverId = p.parseType(false)
 			param.Constraints = append(param.Constraints, constraint)
 			if recoverId >= 0 {
 				return

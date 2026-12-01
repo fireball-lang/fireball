@@ -127,6 +127,7 @@
 
 (reference_type "&" @punctuation.special)
 (pointer_type "*" @punctuation.special)
+(variadic_type "..." @punctuation.special)
 
 (identifier_type (identifier) @type)
 (identifier_type (identifier) @namespace . "::")

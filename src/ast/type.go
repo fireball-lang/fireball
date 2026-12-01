@@ -321,6 +321,28 @@ func (s *SliceType) String() string {
 
 func (s *SliceType) _isType() {}
 
+// Variadic
+
+type VariadicType struct {
+	baseNode
+
+	Type Type
+}
+
+func (v *VariadicType) Children() iter.Seq[Node] {
+	return func(yield func(Node) bool) {
+		if !yield(v.Type) {
+			return
+		}
+	}
+}
+
+func (v *VariadicType) String() string {
+	return "..." + v.Type.String()
+}
+
+func (v *VariadicType) _isType() {}
+
 // Bad
 
 type BadType struct {

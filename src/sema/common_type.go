@@ -135,7 +135,26 @@ func (c *common) VisitFuncType(t *ast.FuncType) types.Type {
 
 	params := make([]types.Type, len(t.Params))
 
+	variadic := false
+	varArgs := t.VarArgs
+
 	for i, param := range t.Params {
+		if _, ok := param.Type.(*ast.VariadicType); ok {
+			if i < len(t.Params)-1 || varArgs {
+				errNode := ast.Node(param.Name)
+				if param.Name == nil {
+					errNode = param.Type
+				}
+
+				c.Error(errNode, "only the last parameter can be variadic")
+			}
+
+			if i == len(t.Params)-1 {
+				variadic = true
+				varArgs = false
+			}
+		}
+
 		typ := c.ResolveAndAnalyzeType(param.Type)
 
 		if types.IsNonValue(typ) {
@@ -147,9 +166,10 @@ func (c *common) VisitFuncType(t *ast.FuncType) types.Type {
 	}
 
 	typ := &types.Func{
-		Params:  params,
-		VarArgs: t.VarArgs,
-		Returns: c.ResolveAndAnalyzeType(t.Returns),
+		Params:   params,
+		Variadic: variadic,
+		VarArgs:  varArgs,
+		Returns:  c.ResolveAndAnalyzeType(t.Returns),
 	}
 
 	c.sema.NodeTypes[t] = typ
@@ -293,6 +313,44 @@ func (c *common) VisitSliceType(t *ast.SliceType) types.Type {
 	symbol, ok := c.GetSymbol(symbols.Type, path)
 	if !ok {
 		panic("sema.common.VisitSliceType() - Failed to find 'core::" + name + "'")
+	}
+
+	c.sema.NodeTypes[t] = symbol.Type
+	return symbol.Type
+}
+
+func (c *common) VisitVariadicType(t *ast.VariadicType) types.Type {
+	if typ := c.sema.NodeTypes[t]; !core.IsNil(typ) {
+		return typ
+	}
+
+	// Check type
+	elem := c.ResolveAndAnalyzeType(t.Type)
+	if elem == types.Invalid {
+		c.sema.NodeTypes[t] = types.Invalid
+		return types.Invalid
+	}
+
+	if types.IsNonValue(elem) {
+		c.Error(t, "'%s' is not allowed as a variadic element type", elem)
+		c.sema.NodeTypes[t] = types.Invalid
+		return types.Invalid
+	}
+
+	// Build underlying slice
+	path := []*ast.IdentifierEntry{
+		{
+			Name: &ast.Leaf{Token: lexer.Token{Text: "core"}},
+		},
+		{
+			Name:     &ast.Leaf{Token: lexer.Token{Text: "Slice"}},
+			TypeArgs: []ast.Type{t.Type},
+		},
+	}
+
+	symbol, ok := c.GetSymbol(symbols.Type, path)
+	if !ok {
+		panic("sema.common.VisitVariadicType() - Failed to find 'core::Slice'")
 	}
 
 	c.sema.NodeTypes[t] = symbol.Type

@@ -143,25 +143,89 @@ func (c *Codegen) BuildCallSignature(typ *types.Func, hasReceiver bool) *ir.Sign
 }
 
 func (c *Codegen) PrepareExprArgs(funcType *types.Func, receiver ir.Value, args []ast.Expr) ([]ir.Value, []types.Type) {
-	irArgs := make([]ir.Value, len(args))
-	argTypes := make([]types.Type, len(args))
-
 	params := funcType.Params
 	if receiver != nil && len(params) > 0 {
 		params = params[1:]
 	}
 
-	for i, arg := range args {
-		if i < len(params) {
-			argTypes[i] = params[i]
-			irArgs[i] = c.LoadImplicitCast(arg, params[i])
-		} else {
-			argTypes[i] = c.UnderlyingExprType(arg)
-			irArgs[i] = c.Load(arg)
+	fixed := len(params)
+	if funcType.Variadic {
+		fixed = max(fixed-1, 0)
+	}
+
+	irArgs := make([]ir.Value, 0, len(args)+1)
+	argTypes := make([]types.Type, 0, len(args)+1)
+
+	// Fixed
+	for i := 0; i < fixed && i < len(args); i++ {
+		irArgs = append(irArgs, c.LoadImplicitCast(args[i], params[i]))
+		argTypes = append(argTypes, params[i])
+	}
+
+	if funcType.Variadic {
+		// Variadic
+		elem := funcType.VariadicElement()
+		if elem == types.Invalid {
+			panic("codegen.Codegen.PrepareExprArgs() - Invalid variadic element type")
+		}
+
+		extras := make([]ir.Value, 0, max(0, len(args)-fixed))
+		for i := fixed; i < len(args); i++ {
+			extras = append(extras, c.LoadImplicitCast(args[i], elem))
+		}
+
+		sliceType, ok := params[fixed].(*types.Struct)
+		if !ok {
+			panic("codegen.Codegen.PrepareExprArgs() - Variadic parameter is not a slice")
+		}
+
+		irArgs = append(irArgs, c.BuildVariadicSlice(sliceType, elem, extras))
+		argTypes = append(argTypes, params[fixed])
+	} else {
+		// C var args
+		for i := fixed; i < len(args); i++ {
+			irArgs = append(irArgs, c.Load(args[i]))
+			argTypes = append(argTypes, c.UnderlyingExprType(args[i]))
 		}
 	}
 
 	return irArgs, argTypes
+}
+
+func (c *Codegen) BuildVariadicSlice(sliceType *types.Struct, elem types.Type, values []ir.Value) ir.Value {
+	sizeField := sliceType.Field("size")
+	if sizeField == nil {
+		panic("codegen.Codegen.BuildVariadicSlice() - Failed to find 'size' field on '" + sliceType.String() + "'")
+	}
+
+	sizeTyp := c.Types.Get(sizeField.Type)
+	sb := c.Struct(sliceType)
+
+	// Zero extra arguments: empty slice
+	if len(values) == 0 {
+		sb.Set("ptr", &ir.Null{})
+		sb.Set("size", &ir.Integer{Typ: sizeTyp, Value: core.Unsigned(false, 0)})
+
+		return sb.Build()
+	}
+
+	// Materialize the extra arguments into an array
+	arrayType := &ir.ArrayType{
+		Length:  uint32(len(values)),
+		Element: c.Types.Get(elem),
+	}
+
+	arrayPtr := c.Alloca(arrayType, "variadic")
+
+	for i, value := range values {
+		ptr := c.Emitter.GetElementPtrConst(arrayType, arrayPtr, 0, uint32(i))
+		c.Emitter.Store(value, ptr)
+	}
+
+	sb.Set("ptr", arrayPtr)
+	sb.Set("size", &ir.Integer{Typ: sizeTyp, Value: core.Unsigned(false, uint64(len(values)))})
+
+	return sb.Build()
 }
 
 func (c *Codegen) EmitCallExpr(callee ir.Value, sig *ir.Signature, funcType *types.Func, receiver ir.Value, args []ast.Expr, returnType types.Type) ir.Value {

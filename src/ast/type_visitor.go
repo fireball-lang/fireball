@@ -15,6 +15,7 @@ type TypeVisitor[T any] interface {
 
 	VisitOptionType(o *OptionType) T
 	VisitSliceType(s *SliceType) T
+	VisitVariadicType(v *VariadicType) T
 
 	VisitBadType(b *BadType) T
 }
@@ -46,6 +47,8 @@ func VisitType[V TypeVisitor[T], T any](visitor V, typ Type) T {
 		return visitor.VisitOptionType(typ)
 	case *SliceType:
 		return visitor.VisitSliceType(typ)
+	case *VariadicType:
+		return visitor.VisitVariadicType(typ)
 
 	case *BadType:
 		return visitor.VisitBadType(typ)

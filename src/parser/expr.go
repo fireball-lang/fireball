@@ -352,7 +352,7 @@ func (p *parser) parseSizeOf() (s *ast.SizeOf, recoverId int) {
 	}
 
 	// Type
-	if s.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if s.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -388,7 +388,7 @@ func (p *parser) parseAlignOf() (a *ast.AlignOf, recoverId int) {
 	}
 
 	// Type
-	if a.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if a.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -428,7 +428,7 @@ func (p *parser) parseOffsetOf() (o *ast.OffsetOf, recoverId int) {
 	}
 
 	// Type
-	if o.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if o.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -474,7 +474,7 @@ func (p *parser) parseTypeOf() (t *ast.TypeOf, recoverId int) {
 	}
 
 	// Type
-	if t.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if t.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 
@@ -752,7 +752,7 @@ func (p *parser) parseMember(left ast.Expr, _ int) (m *ast.Member, recoverId int
 
 		// TypeArgs
 		myRecoverId := p.pushRecoverPoint(lexer.RightBracket)
-		m.TypeArgs, recoverId = parseCommaList(p, lexer.Comma, lexer.RightBracket, p.parseType)
+		m.TypeArgs, recoverId = parseCommaList(p, lexer.Comma, lexer.RightBracket, p.parseTypeNonVariadic)
 		p.popRecoverPoint()
 
 		if recoverId >= 0 {
@@ -788,7 +788,7 @@ func (p *parser) parseCast(left ast.Expr, _ int) (c *ast.Cast, recoverId int) {
 	}
 
 	// Type
-	if c.Type, recoverId = p.parseType(); recoverId >= 0 {
+	if c.Type, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 

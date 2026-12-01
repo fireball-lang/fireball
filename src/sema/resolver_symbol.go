@@ -243,11 +243,16 @@ func (r *resolver) ResolveFunc(f *ast.Func, t *types.Func) {
 	t.Params = make([]types.Type, len(f.Params))
 	t.VarArgs = f.VarArgs
 
-	for i := 0; i < len(f.Params); i++ {
-		typ := r.ResolveAndAnalyzeType(f.Params[i].Type)
+	for i, param := range f.Params {
+		if _, ok := param.Type.(*ast.VariadicType); ok && i == len(f.Params)-1 {
+			t.Variadic = true
+			t.VarArgs = false
+		}
+
+		typ := r.ResolveAndAnalyzeType(param.Type)
 
 		if types.IsNonValue(typ) {
-			r.Error(f.Params[i].Type, "'%s' is not allowed as a parameter", typ)
+			r.Error(param.Type, "'%s' is not allowed as a parameter", typ)
 			typ = types.Invalid
 		}
 

@@ -95,7 +95,7 @@ func (p *parser) parseIdentifierEntry(typeArgsRequireTurbofish bool) (i *ast.Ide
 
 		// TypeArgs
 		myRecoverId := p.pushRecoverPoint(lexer.RightBracket)
-		i.TypeArgs, recoverId = parseCommaList(p, lexer.Comma, lexer.RightBracket, p.parseType)
+		i.TypeArgs, recoverId = parseCommaList(p, lexer.Comma, lexer.RightBracket, p.parseTypeNonVariadic)
 		p.popRecoverPoint()
 
 		if recoverId >= 0 {

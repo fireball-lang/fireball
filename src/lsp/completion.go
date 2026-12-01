@@ -1661,7 +1661,7 @@ func getAstTypeCompletionKind(file *project.File, typ ast.Type) protocol.Complet
 		return protocol.CompletionItemKindFunction
 	case *ast.IdentifierType:
 		return getTypeCompletionKind(file.Sema.NodeTypes[typ])
-	case *ast.OptionType, *ast.SliceType:
+	case *ast.OptionType, *ast.SliceType, *ast.VariadicType:
 		return protocol.CompletionItemKindStruct
 	default:
 		return protocol.CompletionItemKindText

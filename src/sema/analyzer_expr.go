@@ -1432,11 +1432,21 @@ func (a *analyzer) VisitCall(c *ast.Call) ExprInfo {
 		}
 
 		// Arguments
-		if len(c.Args) != len(params) && (!f.VarArgs || len(c.Args) < len(params)) {
+		fixed := len(params)
+		if f.Variadic && fixed > 0 {
+			fixed--
+		}
+
+		if f.Variadic || f.VarArgs {
+			if len(c.Args) < fixed {
+				a.Error(c.Callee, "expected at least %d arguments, got %d", fixed, len(c.Args))
+			}
+		} else if len(c.Args) != len(params) {
 			a.Error(c.Callee, "expected %d arguments, got %d", len(params), len(c.Args))
 		}
 
-		for i := 0; i < min(len(c.Args), len(params)); i++ {
+		// Fixed parameters
+		for i := 0; i < min(len(c.Args), fixed); i++ {
 			arg := a.AnalyzeExpr(c.Args[i])
 			if arg.Invalid() {
 				continue
@@ -1445,11 +1455,30 @@ func (a *analyzer) VisitCall(c *ast.Call) ExprInfo {
 			a.ExpectType(params[i], arg, c.Args[i])
 		}
 
-		for i := len(params); i < len(c.Args); i++ {
-			arg := a.AnalyzeExpr(c.Args[i])
+		// Extra arguments
+		if f.Variadic {
+			elem := f.VariadicElement()
 
-			if types.IsNonValue(arg.Type) {
-				a.Error(c.Args[i], "'%s' is not allowed as a variadic argument", arg.Type)
+			for i := fixed; i < len(c.Args); i++ {
+				arg := a.AnalyzeExpr(c.Args[i])
+				if arg.Invalid() {
+					continue
+				}
+
+				if types.IsNonValue(arg.Type) {
+					a.Error(c.Args[i], "'%s' is not allowed as a variadic argument", arg.Type)
+					continue
+				}
+
+				a.ExpectType(elem, arg, c.Args[i])
+			}
+		} else {
+			for i := fixed; i < len(c.Args); i++ {
+				arg := a.AnalyzeExpr(c.Args[i])
+
+				if types.IsNonValue(arg.Type) {
+					a.Error(c.Args[i], "'%s' is not allowed as a C var args argument", arg.Type)
+				}
 			}
 		}
 

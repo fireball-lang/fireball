@@ -251,6 +251,7 @@ func (c *InstantiationCache) resolve(typ Type, substitutions []Substitution) Typ
 			TypeParams:    nil,
 			HasReceiver:   typ.HasReceiver,
 			Params:        params,
+			Variadic:      typ.Variadic,
 			VarArgs:       typ.VarArgs,
 			Returns:       returns,
 			Generic:       typ,
@@ -322,6 +323,7 @@ func (c *InstantiationCache) substitute(generic Type, substitutions []Substituti
 		f := &Func{
 			HasReceiver:   generic.HasReceiver,
 			Params:        nil,
+			Variadic:      generic.Variadic,
 			VarArgs:       generic.VarArgs,
 			Returns:       nil,
 			Generic:       generic,

@@ -1,0 +1,212 @@
+mod tests::variadic;
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+func sum(xs: ...i32) i32 {
+	var total = 0;
+	for (var i = 0u; i < xs.size; i++) {
+		total = total + xs[i];
+	}
+	return total;
+}
+
+func count(xs: ...i32) u64 {
+	return xs.size;
+}
+
+func sumFrom(first: i32, rest: ...i32) i32 {
+	var total = first;
+	for (var i = 0u; i < rest.size; i++) {
+		total = total + rest[i];
+	}
+	return total;
+}
+
+struct Pair {
+	a: i32,
+	b: i32,
+}
+
+func sumPairs(xs: ...Pair) i32 {
+	var total = 0;
+	for (var i = 0u; i < xs.size; i++) {
+		total = total + xs[i].a + xs[i].b;
+	}
+	return total;
+}
+
+struct Big {
+	a: i64,
+	b: i64,
+	c: i64,
+}
+
+func sumBig(xs: ...Big) i64 {
+	var total: i64 = 0;
+	for (var i = 0u; i < xs.size; i++) {
+		total = total + xs[i].a + xs[i].b + xs[i].c;
+	}
+	return total;
+}
+
+func sumPtrs(xs: ...*i32) i32 {
+	var total = 0;
+	for (var i = 0u; i < xs.size; i++) {
+		total = total + *xs[i];
+	}
+	return total;
+}
+
+func sumU8(xs: ...u8) u32 {
+	var total = 0u;
+	for (var i = 0u; i < xs.size; i++) {
+		total = total + xs[i] as u32;
+	}
+	return total;
+}
+
+func first[T](xs: ...T) T {
+	return xs[0];
+}
+
+func firstAfterWrite(target: mut &i32, xs: ...i32) i32 {
+	*target = 42;
+	return xs[0];
+}
+
+func next(counter: mut &i32) i32 {
+	*counter = *counter + 1;
+	return 1;
+}
+
+struct Accumulator {
+	total: i32,
+}
+
+impl Accumulator {
+	func add(self, base: i32, xs: ...i32) i32 {
+		var total = self.total + base;
+		for (var i = 0u; i < xs.size; i++) {
+			total = total + xs[i];
+		}
+		return total;
+	}
+}
+
+interface Adder {
+	func add(self, xs: ...i32) i32;
+}
+
+struct Base {
+	value: i32,
+}
+
+impl Base : Adder {
+	func add(self, xs: ...i32) i32 {
+		var total = self.value;
+		for (var i = 0u; i < xs.size; i++) {
+			total = total + xs[i];
+		}
+		return total;
+	}
+}
+
+func applyVariadic(f: func(...i32) i32, a: i32, b: i32, c: i32) i32 {
+	return f(a, b, c);
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+
+#[test("variadic zero arguments")]
+func testZero() bool {
+	return count() == 0 && sum() == 0;
+}
+
+#[test("variadic argument order and indexing")]
+func testOrder() bool {
+	return sum(7) == 7 && sum(1, 2, 3, 4) == 10;
+}
+
+#[test("variadic with fixed parameters")]
+func testFixed() bool {
+	return sumFrom(10) == 10 && sumFrom(10, 1) == 11 && sumFrom(10, 1, 2) == 13;
+}
+
+#[test("variadic struct elements")]
+func testStructs() bool {
+	return sumPairs(Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 }) == 10;
+}
+
+#[test("variadic large struct elements")]
+func testBigStructs() bool {
+	var a = Big { a: 1, b: 2, c: 3 };
+	var b = Big { a: 4, b: 5, c: 6 };
+	return sumBig(a, b) == 21;
+}
+
+#[test("variadic pointer elements")]
+func testPointers() bool {
+	var a = 10;
+	var b = 20;
+	return sumPtrs(&a, &b) == 30;
+}
+
+#[test("variadic narrow integer elements")]
+func testU8() bool {
+	return sumU8(1, 2, 255) == 258u;
+}
+
+#[test("generic variadic")]
+func testGeneric() bool {
+	return first:[i32](7, 8) == 7 && first:[bool](true, false) == true;
+}
+
+#[test("variadic method")]
+func testMethod() bool {
+	var acc = Accumulator { total: 100 };
+	return acc.add(10) == 110 && acc.add(10, 1, 2, 3) == 116;
+}
+
+#[test("variadic interface method")]
+func testInterface() bool {
+	var base = Base { value: 100 };
+	var a: Adder = &base;
+	return a.add() == 100 && a.add(1, 2, 3) == 106;
+}
+
+#[test("variadic function reference")]
+func testFunctionReference() bool {
+	var f: func(...i32) i32 = sum;
+	var g: func(i32, ...i32) i32 = sumFrom;
+
+	return f(1, 2, 3) == 6
+		&& g(10, 1, 2) == 13
+		&& applyVariadic(sum, 4, 5, 6) == 15;
+}
+
+#[test("nested variadic calls")]
+func testNested() bool {
+	return sumFrom(sum(1, 2), sum(3), sum()) == 6;
+}
+
+#[test("variadic calls in a loop")]
+func testLoop() bool {
+	var total = 0;
+	for (var i = 0; i < 16; i++) {
+		total = total + sum(i, i);
+	}
+	return total == 240;
+}
+
+#[test("variadic arguments are copied")]
+func testCopied() bool {
+	var x = 1;
+	return firstAfterWrite(&x, x) == 1;
+}
+
+#[test("variadic arguments evaluated once")]
+func testEvaluatedOnce() bool {
+	var calls = 0;
+	var result = sum(next(&calls), next(&calls), next(&calls));
+	return result == 3 && calls == 3;
+}
