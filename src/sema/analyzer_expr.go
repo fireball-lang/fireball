@@ -1832,12 +1832,14 @@ func GetWantedTypeOfParent(ctx *Context, node ast.Node) (types.Type, bool) {
 	case *ast.Call:
 		for i, arg := range parent.Args {
 			if arg == node {
-				if f, ok := data.ExprInfos[parent.Callee].Type.(*types.Func); ok && i < len(f.Params) {
+				if f, ok := data.ExprInfos[parent.Callee].Type.(*types.Func); ok {
 					if f.HasReceiver {
 						i++
 					}
 
-					return f.Params[i], true
+					if i < len(f.Params) {
+						return f.Params[i], true
+					}
 				}
 			}
 		}
