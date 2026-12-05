@@ -58,6 +58,11 @@ func (c *Codegen) GetTypeInfo(typ types.Type) ir.Value {
 func (c *Codegen) GetVTable(in *types.Interface, typ types.Type) ir.Value {
 	// Vtables are keyed on the canonical (non-mutable) interface.
 	in = in.AsImmutable()
+
+	if in == c.Ctx.Builtins.Any {
+		return c.CreateVTable(typ, in, true)
+	}
+
 	name := VTableLinkName(in, typ)
 
 	// Check already existing vtables
@@ -569,7 +574,7 @@ func VTableLinkName(in *types.Interface, typ types.Type) string {
 	var substitutions []types.Substitution
 
 	switch typ := typ.(type) {
-	case *types.Primitive, *types.Array, *types.Reference, *types.Pointer, *types.Enum:
+	case *types.Never, *types.Primitive, *types.Array, *types.Tuple, *types.Reference, *types.Pointer, *types.Func, *types.Enum:
 		name = typ.String()
 
 	case *types.Struct:
@@ -577,6 +582,10 @@ func VTableLinkName(in *types.Interface, typ types.Type) string {
 		substitutions = typ.Substitutions
 
 	case *types.Union:
+		name = typ.Name
+		substitutions = typ.Substitutions
+
+	case *types.Interface:
 		name = typ.Name
 		substitutions = typ.Substitutions
 

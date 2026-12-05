@@ -1,0 +1,4 @@
+mod core;
+
+/// Special interface automatically implemented by every type.
+pub interface any {}

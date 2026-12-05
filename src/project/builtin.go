@@ -27,6 +27,12 @@ func GetBuiltins(projMap map[string]*Project) fb_core.Builtins {
 	}
 	builtins.Option = symbol.Type.(*types.Struct)
 
+	symbol, ok = proj.Module.GetSymbol(symbols.Type, "any")
+	if !ok {
+		panic("project.GetBuiltins() - Failed to get 'core::any' type")
+	}
+	builtins.Any = symbol.Type.(*types.Interface)
+
 	symbol, ok = proj.Module.GetSymbol(symbols.Type, "Zeroable")
 	if !ok {
 		panic("project.GetBuiltins() - Failed to get 'core::Zeroable' type")

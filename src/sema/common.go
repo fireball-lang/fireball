@@ -382,6 +382,10 @@ func (c *common) CheckConstraint(typ types.Type, constraint *types.Interface, no
 
 	// Type param
 	if p, ok := typ.(*types.Param); ok {
+		if isAny(c.ctx, constraint) {
+			return true
+		}
+
 		if len(p.Constraints) == 0 {
 			c.Error(node, "type parameter '%s' has no constraint, expected '%s'", p.Name, constraint)
 			return false

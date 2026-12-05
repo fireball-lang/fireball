@@ -9,6 +9,7 @@ type Builtins struct {
 	StringView *types.Struct
 	Option     *types.Struct
 
+	Any      *types.Interface
 	Zeroable *types.Interface
 
 	PanicNode *ast.Func

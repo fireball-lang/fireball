@@ -219,6 +219,24 @@ func (e *TypeEnvironment) AddConformance(typ types.Type, in *types.Interface) bo
 }
 
 func (e *TypeEnvironment) GetConformances(typ types.Type) []*types.Interface {
+	result := e.getConformances(typ)
+	if _, ok := typ.(*types.Null); ok || typ == types.Invalid {
+		return result
+	}
+
+	canonical := e.ctx.Builtins.Any.AsImmutable()
+	if slices.ContainsFunc(result, func(in *types.Interface) bool {
+		return in.AsImmutable() == canonical
+	}) {
+		return result
+	}
+
+	// Clip the capacity so appending can never mutate the backing array of
+	// shared slices such as Param.Constraints or e.conformances[...].
+	return append(result[:len(result):len(result)], canonical)
+}
+
+func (e *TypeEnvironment) getConformances(typ types.Type) []*types.Interface {
 	// Compute Zeroable
 	var result []*types.Interface
 
@@ -227,7 +245,7 @@ func (e *TypeEnvironment) GetConformances(typ types.Type) []*types.Interface {
 		result = []*types.Interface{e.ctx.Builtins.Zeroable}
 
 	case *types.Array:
-		if slices.Contains(e.GetConformances(t.Element), e.ctx.Builtins.Zeroable) {
+		if slices.Contains(e.getConformances(t.Element), e.ctx.Builtins.Zeroable) {
 			return []*types.Interface{e.ctx.Builtins.Zeroable}
 		}
 
@@ -235,7 +253,7 @@ func (e *TypeEnvironment) GetConformances(typ types.Type) []*types.Interface {
 
 	case *types.Tuple:
 		for _, typ := range t.Types {
-			if !slices.Contains(e.GetConformances(typ), e.ctx.Builtins.Zeroable) {
+			if !slices.Contains(e.getConformances(typ), e.ctx.Builtins.Zeroable) {
 				return nil
 			}
 		}
@@ -262,7 +280,7 @@ func (e *TypeEnvironment) GetConformances(typ types.Type) []*types.Interface {
 			zeroable = false
 
 			for _, field := range t.Fields {
-				if !field.Required && slices.Contains(e.GetConformances(field.Type), e.ctx.Builtins.Zeroable) {
+				if !field.Required && slices.Contains(e.getConformances(field.Type), e.ctx.Builtins.Zeroable) {
 					zeroable = true
 					break
 				}
@@ -271,7 +289,7 @@ func (e *TypeEnvironment) GetConformances(typ types.Type) []*types.Interface {
 			zeroable = true
 
 			for _, field := range t.Fields {
-				if field.Required || !slices.Contains(e.GetConformances(field.Type), e.ctx.Builtins.Zeroable) {
+				if field.Required || !slices.Contains(e.getConformances(field.Type), e.ctx.Builtins.Zeroable) {
 					zeroable = false
 					break
 				}

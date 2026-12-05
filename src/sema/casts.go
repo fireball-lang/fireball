@@ -528,8 +528,13 @@ func GetImplicitCast(ctx *Context, from ExprInfo, to types.Type) (CastKind, bool
 		}
 
 	case *types.Interface:
-		if to, ok := to.(*types.Interface); ok && !to.Mutable && fromT.Mutable && fromT.AsImmutable() == to {
-			return Noop, true
+		if to, ok := to.(*types.Interface); ok {
+			if !to.Mutable && fromT.Mutable && fromT.AsImmutable() == to {
+				return Noop, true
+			}
+			if isAny(ctx, to) && (!to.Mutable || fromT.Mutable) {
+				return Noop, true
+			}
 		}
 
 	case *types.Param:
@@ -576,4 +581,13 @@ func getCastFromToInteger(from, to types.PrimitiveKind) (CastKind, bool) {
 	}
 
 	panic("sema.getCastFromToInteger() - Failed to find a cast between integers")
+}
+
+func isAny(ctx *Context, typ types.Type) bool {
+	in, ok := typ.(*types.Interface)
+	if !ok {
+		return false
+	}
+
+	return in.AsImmutable() == ctx.Builtins.Any.AsImmutable()
 }

@@ -114,6 +114,8 @@ func (r *resolver) ResolveImpl(impl *ast.Impl) {
 
 		if inRaw != types.Invalid && !ok {
 			r.Error(impl.Interface, "'%s' is not an interface", impl.Interface)
+		} else if ok && isAny(r.ctx, in) {
+			r.Error(impl.Interface, "cannot implement 'any' manually")
 		} else if ok {
 			if !r.ctx.TypeEnv.AddConformance(methodTyp, in) {
 				r.Error(impl.Type, "type '%s' already implements interface '%s'", typ, in)

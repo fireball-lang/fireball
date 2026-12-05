@@ -8,6 +8,10 @@ func (e *TypeEnvironment) satisfiesConstraint(typ types.Type, constraint *types.
 
 	// Type parameter: satisfied if any of its own constraints matches.
 	if p, ok := typ.(*types.Param); ok {
+		if isAny(e.ctx, instantiated) {
+			return true
+		}
+
 		for _, c := range p.Constraints {
 			if c.AsImmutable().Equals(instantiated) {
 				return true

@@ -1,0 +1,218 @@
+mod tests::interfaces::any;
+
+// 'any' is a methodless interface automatically implemented by every type.
+// Pointers are intentionally not implicitly convertible ('*T' can be null);
+// use an explicit 'ptr as any'. 'any' is also not Zeroable and 'null' is not
+// implicitly assignable to it.
+
+interface Named {
+	func name(self) i32;
+}
+
+interface Mutator {
+	func set(mut self, value: i32);
+	func get(self) i32;
+}
+
+interface Unrelated {
+	func unrelated(self) i32;
+}
+
+struct Point {
+	x: i32,
+	y: i32,
+}
+
+impl Point : Named {
+	func name(self) i32 {
+		return self.x;
+	}
+}
+
+struct Other {
+	value: i32,
+}
+
+struct Accumulator {
+	total: i32,
+}
+
+impl Accumulator : Mutator {
+	func set(mut self, value: i32) {
+		self.total = value;
+	}
+
+	func get(self) i32 {
+		return self.total;
+	}
+}
+
+// ── Implicit assignment ───────────────────────────────────────────────────────
+
+#[test("any: implicit reference assignment and downcast")]
+func anyImplicitReference() bool {
+	var p = Point { x: 5, y: 7 };
+	var a: any = &p;
+
+	var ptr = a as *Point;
+	if (ptr == null || ptr.x != 5 || ptr.y != 7) return false;
+
+	var ref = a as &Point;
+	if (ref.is_none() || ref.unwrap().x != 5) return false;
+
+	// Primitive pointee
+	var n = 42;
+	var number: any = &n;
+	var np = number as *i32;
+	return np != null && *np == 42;
+}
+
+#[test("any: implicit interface assignment")]
+func anyImplicitInterface() bool {
+	var p = Point { x: 3, y: 4 };
+	var named: Named = &p;
+	var a: any = named;
+
+	var ptr = a as *Point;
+	if (ptr == null || ptr.x != 3) return false;
+
+	var namedAgain = a as Named;
+	return namedAgain.is_some() && namedAgain.unwrap().name() == 3;
+}
+
+#[test("any: explicit pointer assignment")]
+func anyExplicitPointer() bool {
+	var p = Point { x: 9, y: 1 };
+	var ptr: *Point = &p;
+	var a: any = ptr as any;
+
+	var restored = a as *Point;
+	return restored != null && restored.x == 9;
+}
+
+// ── Downcasts ─────────────────────────────────────────────────────────────────
+
+#[test("any: failed downcasts")]
+func anyFailedDowncasts() bool {
+	var p = Point { x: 1, y: 2 };
+	var a: any = &p;
+
+	var ptr = a as *Other;
+	var ref = a as &Other;
+	var unrelated = a as Unrelated;
+
+	return ptr == null && ref.is_none() && unrelated.is_none();
+}
+
+#[test("any: mutable interface paths")]
+func anyMutablePaths() bool {
+	var acc = Accumulator { total: 5 };
+	var m: mut Mutator = &acc;
+
+	// Mutable interface -> immutable any, then immutable interface dispatch.
+	var immutable: any = m;
+	var reader = immutable as Mutator;
+	if (reader.is_none() || reader.unwrap().get() != 5) return false;
+
+	// Mutable interface -> mut any, then mutable downcast.
+	var mutable: mut any = m;
+	var ptr = mutable as mut *Accumulator;
+	if (ptr == null) return false;
+
+	ptr.total = 42;
+	return acc.total == 42;
+}
+
+// ── Assignment contexts ───────────────────────────────────────────────────────
+
+struct Holder {
+	value: any,
+}
+
+func consumeAny(value: any) bool {
+	var p = value as *Point;
+	return p != null && p.x == 8;
+}
+
+func makeAny(value: &Point) any {
+	return value;
+}
+
+#[test("any: storage, argument and return contexts")]
+func anyStorageContexts() bool {
+	var p = Point { x: 8, y: 9 };
+
+	// Argument
+	if (!consumeAny(&p)) return false;
+
+	// Struct field
+	var h = Holder { value: &p };
+	var fromField = h.value as *Point;
+	if (fromField == null || fromField.y != 9) return false;
+
+	// Return value
+	var fromReturn = makeAny(&p);
+	var ptr = fromReturn as *Point;
+	return ptr != null && ptr.x == 8;
+}
+
+// ── Generic constraints ───────────────────────────────────────────────────────
+
+func acceptsAny[T: any](value: T) T {
+	return value;
+}
+
+#[test("any: constraint accepts concrete types")]
+func anyConstraintConcrete() bool {
+	var p = Point { x: 2, y: 3 };
+	return acceptsAny:[i32](5) == 5
+		&& acceptsAny:[Point](p).x == 2;
+}
+
+func forwards[U](value: U) U {
+	return acceptsAny:[U](value);
+}
+
+#[test("any: unconstrained parameter is equivalent to T: any")]
+func anyConstraintEquivalence() bool {
+	return forwards:[i32](7) == 7;
+}
+
+// ── Reflection ────────────────────────────────────────────────────────────────
+
+#[test("any: automatically implemented and reflected as an interface")]
+func anyReflection() bool {
+	return typeof(i32).implements(typeof(any))
+		&& typeof(Point).implements(typeof(any))
+		&& typeof(any).kind == TypeKind::Interface;
+}
+
+// ── Non-struct vtable pointees ────────────────────────────────────────────────
+
+func add(a: i32, b: i32) i32 {
+	return a + b;
+}
+
+#[test("any: references to interface, function and tuple values")]
+func anyNonStructPointees() bool {
+	// Interface-typed value
+	var p = Point { x: 1, y: 2 };
+	var named: Named = &p;
+	var interfaceRef = &named;
+	var fromInterface: any = interfaceRef;
+	if ((fromInterface as &Named).is_none()) return false;
+
+	// Function-typed value
+	var f: func(i32, i32) i32 = add;
+	var functionRef = &f;
+	var fromFunction: any = functionRef;
+	if ((fromFunction as &func(i32, i32) i32).is_none()) return false;
+
+	// Tuple value
+	var t = (1, true);
+	var tupleRef = &t;
+	var fromTuple: any = tupleRef;
+	if ((fromTuple as &(i32, bool)).is_none()) return false;
+
+	return true;
+}
