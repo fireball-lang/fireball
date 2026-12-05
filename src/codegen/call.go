@@ -164,23 +164,32 @@ func (c *Codegen) PrepareExprArgs(funcType *types.Func, receiver ir.Value, args 
 
 	if funcType.Variadic {
 		// Variadic
-		elem := funcType.VariadicElement()
-		if elem == types.Invalid {
-			panic("codegen.Codegen.PrepareExprArgs() - Invalid variadic element type")
-		}
-
-		extras := make([]ir.Value, 0, max(0, len(args)-fixed))
-		for i := fixed; i < len(args); i++ {
-			extras = append(extras, c.LoadImplicitCast(args[i], elem))
-		}
-
 		sliceType, ok := params[fixed].(*types.Struct)
 		if !ok {
 			panic("codegen.Codegen.PrepareExprArgs() - Variadic parameter is not a slice")
 		}
 
-		irArgs = append(irArgs, c.BuildVariadicSlice(sliceType, elem, extras))
-		argTypes = append(argTypes, params[fixed])
+		if p, ok := spreadArg(args, fixed); ok {
+			if len(args) != fixed+1 {
+				panic("codegen.Codegen.PrepareExprArgs() - Spread argument must be the only variadic argument")
+			}
+
+			irArgs = append(irArgs, c.LoadImplicitCast(p.Expr, sliceType))
+			argTypes = append(argTypes, params[fixed])
+		} else {
+			elem := funcType.VariadicElement()
+			if elem == types.Invalid {
+				panic("codegen.Codegen.PrepareExprArgs() - Invalid variadic element type")
+			}
+
+			extras := make([]ir.Value, 0, max(0, len(args)-fixed))
+			for i := fixed; i < len(args); i++ {
+				extras = append(extras, c.LoadImplicitCast(args[i], elem))
+			}
+
+			irArgs = append(irArgs, c.BuildVariadicSlice(sliceType, elem, extras))
+			argTypes = append(argTypes, params[fixed])
+		}
 	} else {
 		// C var args
 		for i := fixed; i < len(args); i++ {
@@ -331,4 +340,13 @@ func (c *Codegen) ResolveInterfaceMethod(receiverType types.Type, methodName str
 	sig := callee.Signature
 
 	return callee, sig, concreteTyp
+}
+
+func spreadArg(args []ast.Expr, index int) (*ast.Postfix, bool) {
+	if index >= len(args) {
+		return nil, false
+	}
+
+	p, ok := args[index].(*ast.Postfix)
+	return p, ok && p.Op == ast.Spread
 }

@@ -344,6 +344,9 @@ func (c *Codegen) VisitPostfix(p *ast.Postfix) ir.Value {
 
 		return value
 
+	case ast.Spread:
+		panic("codegen.Codegen.VisitPostfix() - Spread should be handled during call argument preparation")
+
 	default:
 		panic(fmt.Sprintf("codegen.Codegen.VisitPostfix() - Invalid operator '%T'", p.Op))
 	}

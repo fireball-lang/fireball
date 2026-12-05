@@ -327,6 +327,7 @@ const (
 	IncrementO PostfixOp = iota
 	DecrementO
 	PropagateO
+	Spread
 )
 
 func (p PostfixOp) Mutating() bool {

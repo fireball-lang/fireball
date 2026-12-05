@@ -799,7 +799,7 @@ func (p *parser) parseCast(left ast.Expr, _ int) (c *ast.Cast, recoverId int) {
 
 func (p *parser) parsePostfixExpr(left ast.Expr) (ast.Expr, int) {
 	switch p.current.Kind {
-	case lexer.PlusPlus, lexer.MinusMinus, lexer.QuestionMark:
+	case lexer.PlusPlus, lexer.MinusMinus, lexer.QuestionMark, lexer.DotDotDot:
 		return p.parsePostfix(left)
 
 	case lexer.LeftBracket:
@@ -840,6 +840,8 @@ func (p *parser) parsePostfix(left ast.Expr) (e *ast.Postfix, recoverId int) {
 		e.Op = ast.DecrementO
 	case lexer.QuestionMark:
 		e.Op = ast.PropagateO
+	case lexer.DotDotDot:
+		e.Op = ast.Spread
 
 	default:
 		panic("parser.parser.parsePostfix() - Invalid operator token '" + p.previous.Text + "'")
@@ -1120,8 +1122,8 @@ func init() {
 	infix(false, lexer.With)
 	// -x, !x, ~x, ++x, --x, &x, *x
 	prefix(lexer.Minus, lexer.Bang, lexer.Tilde, lexer.PlusPlus, lexer.MinusMinus, lexer.Ampersand, lexer.Star)
-	// x++, x--, x?
-	postfix(lexer.PlusPlus, lexer.MinusMinus, lexer.QuestionMark)
+	// x++, x--, x?, ...
+	postfix(lexer.PlusPlus, lexer.MinusMinus, lexer.QuestionMark, lexer.DotDotDot)
 	// x[], x(), x {}
 	postfix(lexer.LeftBracket, lexer.LeftParen, lexer.LeftBrace)
 	// x.y

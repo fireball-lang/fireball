@@ -210,3 +210,78 @@ func testEvaluatedOnce() bool {
 	var result = sum(next(&calls), next(&calls), next(&calls));
 	return result == 3 && calls == 3;
 }
+
+// ── spread tests ─────────────────────────────────────────────────────────────
+
+func identitySlice(xs: []i32, counter: mut &i32) []i32 {
+	*counter = *counter + 1;
+	return xs;
+}
+
+#[test("array spread")]
+func testSpreadArray() bool {
+	var xs = [4]i32 { 1, 2, 3, 4 };
+	return sum(xs...) == 10;
+}
+
+#[test("array spread with fixed parameters")]
+func testSpreadFixed() bool {
+	var xs = [2]i32 { 1, 2 };
+	return sumFrom(10, xs...) == 13;
+}
+
+#[test("slice spread with offset")]
+func testSpreadSliceOffset() bool {
+	var xs = [4]i32 { 1, 2, 3, 4 };
+	return sum((xs as []i32).slice(1, 3)...) == 5;
+}
+
+#[test("empty slice spread")]
+func testSpreadEmptySlice() bool {
+	var xs = [1]i32 { 0 };
+	return count((xs as []i32).slice(0, 0)...) == 0;
+}
+
+#[test("mutable slice spread")]
+func testSpreadMutSlice() bool {
+	var xs = [3]i32 { 1, 2, 3 };
+	var ms = xs as mut []i32;
+	return sum(ms...) == 6;
+}
+
+#[test("generic struct array spread")]
+func testSpreadGenericStruct() bool {
+	var ps = [2]Pair { Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 } };
+	var firstPair = first:[Pair](ps...);
+	return firstPair.a == 1 && firstPair.b == 2;
+}
+
+#[test("variadic method spread")]
+func testSpreadMethod() bool {
+	var acc = Accumulator { total: 100 };
+	var xs = [2]i32 { 1, 2 };
+	return acc.add(10, xs...) == 113;
+}
+
+#[test("variadic interface method spread")]
+func testSpreadInterface() bool {
+	var base = Base { value: 100 };
+	var a: Adder = &base;
+	var xs = [2]i32 { 1, 2 };
+	return a.add(xs...) == 103;
+}
+
+#[test("variadic function reference spread")]
+func testSpreadFunctionReference() bool {
+	var f: func(...i32) i32 = sum;
+	var xs = [3]i32 { 1, 2, 3 };
+	return f(xs...) == 6;
+}
+
+#[test("spread operand evaluated once")]
+func testSpreadEvaluatedOnce() bool {
+	var calls = 0;
+	var xs = [3]i32 { 1, 2, 3 };
+	var result = sum(identitySlice(xs as []i32, &calls)...);
+	return result == 6 && calls == 1;
+}

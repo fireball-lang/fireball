@@ -656,6 +656,29 @@ func (a *analyzer) VisitPostfix(p *ast.Postfix) ExprInfo {
 
 		return ExprInfo{Type: inner}
 
+	case ast.Spread:
+		typOk := false
+
+		switch typ := expr.Type.(type) {
+		case *types.Array:
+			typOk = true
+
+		case *types.Struct:
+			typOk = typ.Name == "core::Slice" || typ.Name == "core::MutSlice"
+		}
+
+		if !typOk {
+			a.Error(p, "spread operator can only work with arrays and slices, not '%s'", expr.Type)
+			return ExprInfo{Type: types.Invalid}
+		}
+
+		if c, ok := p.Parent().(*ast.Call); !ok || !slices.Contains(c.Args, ast.Expr(p)) {
+			a.Error(p, "spread operator can only be used as a variadic argument of a call")
+			return ExprInfo{Type: types.Invalid}
+		}
+
+		return expr
+
 	default:
 		panic("sema.analyzer.VisitPostfix() - Invalid operator kind")
 	}
@@ -1452,6 +1475,11 @@ func (a *analyzer) VisitCall(c *ast.Call) ExprInfo {
 				continue
 			}
 
+			if p, ok := c.Args[i].(*ast.Postfix); ok && p.Op == ast.Spread {
+				a.Error(p, "spread operator can only be used as a variadic argument of a call")
+				continue
+			}
+
 			a.ExpectType(params[i], arg, c.Args[i])
 		}
 
@@ -1465,6 +1493,16 @@ func (a *analyzer) VisitCall(c *ast.Call) ExprInfo {
 					continue
 				}
 
+				if p, ok := c.Args[i].(*ast.Postfix); ok && p.Op == ast.Spread {
+					if len(c.Args)-fixed > 1 {
+						a.Error(c.Args[i], "spread operator cannot be mixed with other variadic values")
+						break
+					}
+
+					a.ExpectType(params[fixed], arg, c.Args[i])
+					break
+				}
+
 				if types.IsNonValue(arg.Type) {
 					a.Error(c.Args[i], "'%s' is not allowed as a variadic argument", arg.Type)
 					continue
@@ -1475,6 +1513,11 @@ func (a *analyzer) VisitCall(c *ast.Call) ExprInfo {
 		} else {
 			for i := fixed; i < len(c.Args); i++ {
 				arg := a.AnalyzeExpr(c.Args[i])
+
+				if p, ok := c.Args[i].(*ast.Postfix); ok && p.Op == ast.Spread {
+					a.Error(p, "spread operator can only be used as a variadic argument of a call")
+					continue
+				}
 
 				if types.IsNonValue(arg.Type) {
 					a.Error(c.Args[i], "'%s' is not allowed as a C var args argument", arg.Type)
