@@ -1,0 +1,128 @@
+mod tests::interfaces::materialization;
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+struct Point {
+	x: i32,
+	y: i32,
+}
+
+interface Named {
+	func name(self) i32;
+}
+
+impl Point : Named {
+	func name(self) i32 {
+		return self.x;
+	}
+}
+
+func add(a: i32, b: i32) i32 {
+	return a + b;
+}
+
+func countAny(xs: ...any) u64 {
+	return xs.size;
+}
+
+func firstI32(xs: ...any) i32 {
+	return *(xs[0] as *i32);
+}
+
+func firstU32(xs: ...any) u32 {
+	return *(xs[0] as *u32);
+}
+
+func firstI8(xs: ...any) i8 {
+	return *(xs[0] as *i8);
+}
+
+func firstU8(xs: ...any) u8 {
+	return *(xs[0] as *u8);
+}
+
+func sumTwoI32(xs: ...any) i32 {
+	return *(xs[0] as *i32) + *(xs[1] as *i32);
+}
+
+func pointSum(xs: ...any) i32 {
+	var p = xs[0] as *Point;
+	return p.x + p.y;
+}
+
+func anyFuncMatches(xs: ...any) bool {
+	return (xs[0] as &func(i32, i32) i32).is_some();
+}
+
+func firstFixed(x: any) i32 {
+	return *(x as *i32);
+}
+
+func nameOf(n: Named) i32 {
+	return n.name();
+}
+
+func consumeZeroable(_z: Zeroable) bool {
+	return true;
+}
+
+func anyPointPtr(xs: ...any) *Point {
+	return xs[0] as *Point;
+}
+
+// ── tests ───────────────────────────────────────────────────────────────────
+
+#[test("materialize: variadic any accepts direct literals")]
+func variadicAnyLiterals() bool {
+	return countAny(1, 2.0, true, "text") == 4
+		&& firstI32(7) == 7
+		&& firstU32(7u) == 7u
+		&& firstI32(1 + 2) == 3;
+}
+
+#[test("materialize: narrow primitives keep their concrete type")]
+func variadicAnyNarrowPrimitives() bool {
+	var i8Value: i8 = -5;
+	var u8Value: u8 = 250u;
+	return firstI8(i8Value) == -5 && firstU8(u8Value) == 250u;
+}
+
+#[test("materialize: every variadic value gets separate storage")]
+func variadicAnySeparateStorage() bool {
+	return sumTwoI32(3, 4) == 7;
+}
+
+#[test("materialize: struct values")]
+func variadicAnyStruct() bool {
+	return pointSum(Point { x: 3, y: 4 }) == 7;
+}
+
+#[test("materialize: function values")]
+func variadicAnyFunction() bool {
+	var f: func(i32, i32) i32 = add;
+	return anyFuncMatches(f);
+}
+
+#[test("materialize: fixed any parameter")]
+func fixedAnyParameter() bool {
+	return firstFixed(42) == 42;
+}
+
+#[test("materialize: user interface based on conformance")]
+func userInterfaceFromValue() bool {
+	var p = Point { x: 10, y: 20 };
+	return nameOf(p) == 10;
+}
+
+#[test("materialize: automatically implemented Zeroable interface")]
+func zeroableInterfaceFromValue() bool {
+	return consumeZeroable(5);
+}
+
+#[test("materialize: values are copied, not aliased")]
+func materializedValueIsCopy() bool {
+	var p = Point { x: 1, y: 2 };
+	var original: *Point = &p;
+	var materialized = anyPointPtr(p);
+	return materialized != null && materialized != original;
+}

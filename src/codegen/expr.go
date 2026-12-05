@@ -1016,6 +1016,30 @@ func (c *Codegen) LoadImplicitCast(expr ast.Expr, typ types.Type) ir.Value {
 
 	// Normal
 	value := c.Load(expr)
+
+	return c.Cast(value, kind, from, typ, typ, expr)
+}
+
+func (c *Codegen) LoadImplicitCastCallArg(expr ast.Expr, typ types.Type) ir.Value {
+	from := c.ExprInfo(expr)
+
+	kind, ok := sema.GetImplicitCastCallArg(c.Ctx, from, typ, expr)
+	if !ok {
+		return c.Load(expr)
+	}
+
+	// sema.ArrayToSlice
+	if kind == sema.ArrayToSlice {
+		return c.CastArrayToSlice(expr, typ)
+	}
+
+	// sema.ValueToInterface
+	if kind == sema.ValueToInterface {
+		return c.CastValueToInterface(expr, typ)
+	}
+
+	// Normal
+	value := c.Load(expr)
 	return c.Cast(value, kind, from, typ, typ, expr)
 }
 
@@ -1025,6 +1049,28 @@ func (c *Codegen) ImplicitCast(value ir.Value, from sema.ExprInfo, to types.Type
 	}
 
 	return value
+}
+
+func (c *Codegen) CastValueToInterface(expr ast.Expr, to types.Type) ir.Value {
+	from := c.ExprInfo(expr)
+	value := c.Load(expr)
+	concrete := sema.MaterializeType(expr, from.Type)
+
+	if !concrete.Equals(from.Type) {
+		if castKind, ok := sema.GetImplicitCast(c.Ctx, from, concrete); ok {
+			value = c.Cast(value, castKind, from, concrete, concrete, expr)
+		}
+	}
+
+	ptr := c.Alloca(c.Types.Get(concrete), "materialized")
+	c.Emitter.Store(value, ptr)
+
+	sb := c.Struct(types.InterfaceUnderlying)
+
+	sb.Set("data", ptr)
+	sb.Set("vtable", c.GetVTable(to.(*types.Interface), concrete))
+
+	return sb.Build()
 }
 
 func (c *Codegen) CastArrayToSlice(expr ast.Expr, to types.Type) ir.Value {
@@ -1342,6 +1388,9 @@ func (c *Codegen) Cast(value ir.Value, kind sema.CastKind, from sema.ExprInfo, t
 		sb.Set("value", value)
 
 		value = sb.Build()
+
+	case sema.ValueToInterface:
+		panic("codegen.Codegen.Cast() - ValueToInterface should have been handled before calling Cast()")
 
 	case sema.TypeToOption:
 		to := to.(*types.Struct)

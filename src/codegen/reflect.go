@@ -59,7 +59,7 @@ func (c *Codegen) GetVTable(in *types.Interface, typ types.Type) ir.Value {
 	// Vtables are keyed on the canonical (non-mutable) interface.
 	in = in.AsImmutable()
 
-	if in == c.Ctx.Builtins.Any {
+	if in == c.Ctx.Builtins.Zeroable || in == c.Ctx.Builtins.Any {
 		return c.CreateVTable(typ, in, true)
 	}
 

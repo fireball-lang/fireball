@@ -5,7 +5,7 @@ import (
 	"fireball/types"
 )
 
-func defaultType(t types.Type) types.Type {
+func DefaultType(t types.Type) types.Type {
 	switch t := t.(type) {
 	case *types.Null:
 		return t.Underlying()

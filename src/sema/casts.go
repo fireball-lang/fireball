@@ -1,6 +1,7 @@
 package sema
 
 import (
+	"fireball/ast"
 	"fireball/core"
 	"fireball/types"
 	"math"
@@ -32,6 +33,7 @@ const (
 	InterfaceToOptionReference
 	InterfaceToPointer
 	InterfaceToOptionInterface
+	ValueToInterface
 
 	TypeToOption
 	ImplicitAs
@@ -42,7 +44,7 @@ const (
 
 func (c CastKind) CompTime() bool {
 	switch c {
-	case ImplicitAs:
+	case ValueToInterface, ImplicitAs:
 		return false
 	default:
 		return true
@@ -558,6 +560,44 @@ func GetImplicitCast(ctx *Context, from ExprInfo, to types.Type) (CastKind, bool
 	}
 
 	return Noop, false
+}
+
+func GetImplicitCastCallArg(ctx *Context, from ExprInfo, to types.Type, expr ast.Expr) (CastKind, bool) {
+	if kind, ok := GetImplicitCast(ctx, from, to); ok {
+		return kind, true
+	}
+
+	// ValueToInterface
+	in, ok := to.(*types.Interface)
+	if !ok || in.Mutable || !isMaterializableValue(from.Type) {
+		return Noop, false
+	}
+
+	concrete := MaterializeType(expr, from.Type)
+	if !slices.Contains(ctx.TypeEnv.GetConformances(concrete), in.AsImmutable()) {
+		return Noop, false
+	}
+
+	return ValueToInterface, true
+}
+
+func MaterializeType(expr ast.Expr, typ types.Type) types.Type {
+	if isLiteralExpr(expr) {
+		return DefaultType(typ)
+	}
+
+	return typ
+}
+
+func isMaterializableValue(typ types.Type) bool {
+	switch typ := typ.(type) {
+	case *types.Never, *types.Null, *types.Pointer, *types.Reference, *types.Interface:
+		return false
+	case *types.Primitive:
+		return typ.Kind != types.Void
+	default:
+		return true
+	}
 }
 
 func getCastFromToInteger(from, to types.PrimitiveKind) (CastKind, bool) {

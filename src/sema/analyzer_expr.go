@@ -408,7 +408,7 @@ func (a *analyzer) VisitTupleInitializer(t *ast.TupleInitializer) ExprInfo {
 			valueTyp = wantedTyp.Types[i]
 			a.ExpectType(valueTyp, expr, value)
 		} else if isLiteralExpr(value) {
-			valueTyp = defaultType(valueTyp)
+			valueTyp = DefaultType(valueTyp)
 		}
 
 		if types.IsNonValue(valueTyp) {
@@ -1480,7 +1480,7 @@ func (a *analyzer) VisitCall(c *ast.Call) ExprInfo {
 				continue
 			}
 
-			a.ExpectType(params[i], arg, c.Args[i])
+			a.ExpectCallArgType(params[i], arg, c.Args[i])
 		}
 
 		// Extra arguments
@@ -1508,7 +1508,7 @@ func (a *analyzer) VisitCall(c *ast.Call) ExprInfo {
 					continue
 				}
 
-				a.ExpectType(elem, arg, c.Args[i])
+				a.ExpectCallArgType(elem, arg, c.Args[i])
 			}
 		} else {
 			for i := fixed; i < len(c.Args); i++ {

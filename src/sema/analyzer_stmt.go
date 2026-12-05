@@ -40,7 +40,7 @@ func (a *analyzer) VisitVar(v *ast.Var) int {
 
 		if core.IsNil(typ) {
 			if isLiteralExpr(v.Initializer) {
-				typ = defaultType(init.Type)
+				typ = DefaultType(init.Type)
 			} else {
 				typ = init.Type
 			}

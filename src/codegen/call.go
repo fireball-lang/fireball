@@ -158,7 +158,7 @@ func (c *Codegen) PrepareExprArgs(funcType *types.Func, receiver ir.Value, args 
 
 	// Fixed
 	for i := 0; i < fixed && i < len(args); i++ {
-		irArgs = append(irArgs, c.LoadImplicitCast(args[i], params[i]))
+		irArgs = append(irArgs, c.LoadImplicitCastCallArg(args[i], params[i]))
 		argTypes = append(argTypes, params[i])
 	}
 
@@ -184,7 +184,7 @@ func (c *Codegen) PrepareExprArgs(funcType *types.Func, receiver ir.Value, args 
 
 			extras := make([]ir.Value, 0, max(0, len(args)-fixed))
 			for i := fixed; i < len(args); i++ {
-				extras = append(extras, c.LoadImplicitCast(args[i], elem))
+				extras = append(extras, c.LoadImplicitCastCallArg(args[i], elem))
 			}
 
 			irArgs = append(irArgs, c.BuildVariadicSlice(sliceType, elem, extras))
