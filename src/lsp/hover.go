@@ -6,6 +6,7 @@ import (
 	"fireball/core"
 	"fireball/lexer"
 	"fireball/project"
+	"fireball/symbols"
 	"fireball/types"
 	"strings"
 
@@ -32,10 +33,12 @@ func (s *Server) Hover(ctx context.Context, params *protocol.HoverParams) (resul
 	}
 
 	// Resolve hover
-	return s.resolveHover(file, node), nil
+	_, root := s.workspaceAndRoot(file)
+
+	return s.resolveHover(file, root, node), nil
 }
 
-func (s *Server) resolveHover(file *project.File, node ast.Node) *protocol.Hover {
+func (s *Server) resolveHover(file *project.File, root symbols.Scope, node ast.Node) *protocol.Hover {
 	// Only resolve hover when the cursor is positioned on an identifier token (or
 	// the 'Self' type), so that hovering empty space (e.g. between parenthesis
 	// or brackets) doesn't match an enclosing declaration.
@@ -61,19 +64,12 @@ outer:
 				break outer
 			}
 
-			if field, ok := info.Node.(*ast.UnionCaseField); ok {
-				if _, ok := n.(*ast.Identifier); ok && info.Type != nil && info.Type != types.Invalid {
-					label := field.Name.Token.Text + ": " + info.Type.String()
-					return s.formatHover(label, field.Documentation, rng)
-				}
-			}
-
-			return s.buildHover(file, info.Node, rng)
+			return s.buildHover(file, root, info.Node, rng)
 
 		case *ast.Member:
 			if t, ok := file.Sema.ExprInfos[n.Expr].Type.(*types.Tuple); ok {
 				if field := t.Underlying().(*types.Struct).Field(n.Name.Token.Text); field != nil {
-					return s.formatHover(field.Type.String(), nil, rng)
+					return s.formatHover(visibleTypeString(file, root, field.Type), nil, rng)
 				}
 			}
 
@@ -82,12 +78,12 @@ outer:
 				break outer
 			}
 
-			return s.buildHover(file, info.Node, rng)
+			return s.buildHover(file, root, info.Node, rng)
 
 		// Type annotation
 		case *ast.IdentifierType:
 			if info, ok := unionInitializerInfo(file, n); ok {
-				return s.buildHover(file, info.Node, rng)
+				return s.buildHover(file, root, info.Node, rng)
 			}
 
 			typ, ok := resolveIdentifierType(file, n)
@@ -96,10 +92,10 @@ outer:
 			}
 
 			if decl := s.findTypeDeclaration(typ); !core.IsNil(decl) {
-				return s.buildHover(file, decl, rng)
+				return s.buildHover(file, root, decl, rng)
 			}
 
-			return s.buildTypeHover(typ, rng)
+			return s.buildTypeHover(file, root, typ, rng)
 
 		// Self type
 		case *ast.SelfType:
@@ -109,10 +105,10 @@ outer:
 			}
 
 			if decl := s.findTypeDeclaration(typ); !core.IsNil(decl) {
-				return s.buildHover(file, decl, rng)
+				return s.buildHover(file, root, decl, rng)
 			}
 
-			return s.buildTypeHover(typ, rng)
+			return s.buildTypeHover(file, root, typ, rng)
 
 		// Leaf
 		case *ast.Leaf:
@@ -124,7 +120,7 @@ outer:
 				}
 
 				if decl := s.findTypeDeclaration(typ); !core.IsNil(decl) {
-					return s.buildHover(file, decl, rng)
+					return s.buildHover(file, root, decl, rng)
 				}
 			}
 
@@ -148,14 +144,14 @@ outer:
 				}
 
 				if decl := s.findTypeDeclaration(typ); !core.IsNil(decl) {
-					return s.buildHover(file, decl, rng)
+					return s.buildHover(file, root, decl, rng)
 				}
 			}
 		}
 
 		// Declarations: hovering over their own identifiers (buildHover
 		// returns nil for every other node type)
-		if hover := s.buildHover(file, node, rng); hover != nil {
+		if hover := s.buildHover(file, root, node, rng); hover != nil {
 			return hover
 		}
 
@@ -165,172 +161,21 @@ outer:
 	return nil
 }
 
-func (s *Server) buildHover(file *project.File, node ast.Node, rng core.Range) *protocol.Hover {
-	var label string
-
-	switch n := node.(type) {
-	case *ast.Func:
-		label = n.String(true)
-
-	case *ast.Struct:
-		label = declTypeString(file, n, n.Name().Token.Text)
-
-	case *ast.Enum:
-		label = declTypeString(file, n, n.Name().Token.Text)
-
-	case *ast.Union:
-		label = declTypeString(file, n, n.Name().Token.Text)
-
-	case *ast.EnumCase:
-		label = n.Name.Token.Text
-
-		if enumDecl := ast.GetClosestParent[*ast.Enum](n); !core.IsNil(enumDecl) {
-			if typ, ok := file.Sema.NodeTypes[enumDecl]; ok {
-				if e, ok := typ.(*types.Enum); ok {
-					label = e.Name + "::" + label
-
-					if v, ok := e.Case(n.Name.Token.Text); ok {
-						label += " = " + v.String()
-					}
-				}
-			}
-		}
-
-	case *ast.UnionCase:
-		label = n.Name.Token.Text
-
-		if enumDecl := ast.GetClosestParent[*ast.Union](n); !core.IsNil(enumDecl) {
-			if typ, ok := file.Sema.NodeTypes[enumDecl]; ok {
-				if e, ok := typ.(*types.Union); ok {
-					label = e.Name + "::" + label
-				}
-			}
-		}
-
-	case *ast.UnionCaseField:
-		label = typeString(file, n, n.Type)
-
-	case *ast.Leaf:
-		field, ok := n.Parent().(*ast.FieldInitializer)
-		if !ok || field.Name != n {
-			return nil
-		}
-
-		typ := file.Sema.NodeTypes[n]
-		if typ == nil || typ == types.Invalid {
-			return nil
-		}
-
-		label = n.Token.Text + ": " + typ.String()
-
-	case *ast.Interface:
-		label = declTypeString(file, n, n.Name().Token.Text)
-
-	case *ast.TypeAlias:
-		var sb strings.Builder
-
-		sb.WriteString("type ")
-		sb.WriteString(n.Name().Token.Text)
-
-		if len(n.TypeParams) > 0 {
-			sb.WriteRune('[')
-
-			for i, param := range n.TypeParams {
-				if i > 0 {
-					sb.WriteString(", ")
-				}
-
-				sb.WriteString(param.Name.Token.Text)
-			}
-
-			sb.WriteRune(']')
-		}
-
-		sb.WriteString(" = ")
-		sb.WriteString(n.Type.String())
-
-		label = sb.String()
-
-	case *ast.Const:
-		label = constHoverLabel(file, "const ", n.Name().Token.Text, n.Type, n.Value)
-
-	case *ast.AssociatedConst:
-		label = constHoverLabel(file, "", n.Name.Token.Text, n.Type, n.Value)
-
-	case *ast.GlobalVar:
-		label = typeString(file, n, n.Type)
-
-	case *ast.Field:
-		label = typeString(file, n, n.Type)
-
-	case *ast.Param:
-		label = typeString(file, n, n.Type)
-
-	case *ast.Var:
-		label = typeString(file, n, n.Type)
-
-	case *ast.TypeParam:
-		label = n.Name.Token.Text
-
-		if len(n.Constraints) > 0 {
-			var sb strings.Builder
-
-			sb.WriteString(label)
-			sb.WriteString(": ")
-
-			for i, c := range n.Constraints {
-				if i > 0 {
-					sb.WriteString(" + ")
-				}
-
-				sb.WriteString(c.String())
-			}
-
-			label = sb.String()
-		}
-
-	case *ast.AssociatedType:
-		label = typeString(file, n, n.Type)
-
-	default:
+func (s *Server) buildHover(file *project.File, root symbols.Scope, node ast.Node, rng core.Range) *protocol.Hover {
+	label := s.signature(file, root, node)
+	if label == "" {
 		return nil
 	}
 
-	documentation := hoverDocumentation(node)
-
-	return s.formatHover(label, documentation, rng)
+	return s.formatHover(label, symbolDocumentation(node), rng)
 }
 
-func hoverDocumentation(node ast.Node) []*ast.Leaf {
-	if decl, ok := node.(ast.Decl); ok {
-		return decl.Documentation()
-	}
-
-	if field, ok := node.(*ast.Field); ok {
-		return field.Documentation
-	}
-
-	if cas, ok := node.(*ast.EnumCase); ok {
-		return cas.Documentation
-	}
-
-	if cas, ok := node.(*ast.UnionCase); ok {
-		return cas.Documentation
-	}
-
-	if field, ok := node.(*ast.UnionCaseField); ok {
-		return field.Documentation
-	}
-
-	return nil
-}
-
-func (s *Server) buildTypeHover(typ types.Type, rng core.Range) *protocol.Hover {
+func (s *Server) buildTypeHover(file *project.File, root symbols.Scope, typ types.Type, rng core.Range) *protocol.Hover {
 	if typ == nil || typ == types.Invalid {
 		return nil
 	}
 
-	return s.formatHover(typ.String(), nil, rng)
+	return s.formatHover(visibleTypeString(file, root, typ), nil, rng)
 }
 
 func (s *Server) formatHover(label string, documentation []*ast.Leaf, rng core.Range) *protocol.Hover {
@@ -358,98 +203,4 @@ func (s *Server) formatHover(label string, documentation []*ast.Leaf, rng core.R
 		},
 		Range: &lspRange,
 	}
-}
-
-func typeString(file *project.File, node ast.Node, astType ast.Type) string {
-	if core.IsNil(astType) {
-		if typ, ok := file.Sema.NodeTypes[node]; ok && typ != nil && typ != types.Invalid {
-			return typ.String()
-		}
-
-		return ""
-	}
-
-	// 'Self' is already substituted with the concrete type in the resolved
-	// type graph inside impls, so prefer the resolved type when the syntax
-	// tree mentions it. Inside interfaces the resolved type still prints
-	// 'Self' via the interface's self parameter.
-	if containsSelfType(astType) {
-		if typ, ok := file.Sema.NodeTypes[astType]; ok && typ != nil && typ != types.Invalid {
-			return typ.String()
-		}
-
-		if !core.IsNil(node) {
-			if typ, ok := file.Sema.NodeTypes[node]; ok && typ != nil && typ != types.Invalid {
-				return typ.String()
-			}
-		}
-	}
-
-	return astType.String()
-}
-
-func containsSelfType(node ast.Node) bool {
-	if core.IsNil(node) {
-		return false
-	}
-
-	if _, ok := node.(*ast.SelfType); ok {
-		return true
-	}
-
-	for child := range node.Children() {
-		if child, ok := child.(ast.Type); ok {
-			if containsSelfType(child) {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-func constHoverLabel(file *project.File, prefix, name string, typeAst ast.Type, value ast.Expr) string {
-	label := prefix + name
-
-	if !core.IsNil(typeAst) {
-		if typ := typeString(file, nil, typeAst); typ != "" {
-			if label != "" {
-				label += ": "
-			}
-
-			label += typ
-		}
-	}
-
-	if core.IsNil(value) {
-		return label
-	}
-
-	v, ok := file.Sema.Evaluations[value]
-	if !ok {
-		return label
-	}
-
-	typ, ok := file.Sema.NodeTypes[value]
-	if !ok || typ == nil || typ == types.Invalid {
-		typ = file.Sema.NodeTypes[typeAst]
-	}
-
-	if typ == nil || typ == types.Invalid {
-		return label
-	}
-
-	if formatted, ok := formatEvalValue(v, typ); ok {
-		label += " = " + formatted
-	}
-
-	return label
-}
-
-func declTypeString(file *project.File, node ast.Node, fallback string) string {
-	if typ, ok := file.Sema.NodeTypes[node]; ok && typ != nil {
-		return typ.String()
-	}
-
-	return fallback
 }

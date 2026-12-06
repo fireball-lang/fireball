@@ -31,8 +31,12 @@ type Server struct {
 	workspacesMutex sync.Mutex
 	workspaces      []*Workspace
 
-	fullSemanticTokens    bool
-	definitionLinkSupport bool
+	fullSemanticTokens              bool
+	definitionLinkSupport           bool
+	completionSnippets              bool
+	completionLabelDetails          bool
+	completionCommitCharacters      bool
+	completionDocumentationMarkdown bool
 }
 
 func (s *Server) getWorkspaces() []*Workspace {
@@ -126,6 +130,24 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 	if params.Capabilities.TextDocument != nil && params.Capabilities.TextDocument.Definition != nil {
 		ptr := params.Capabilities.TextDocument.Definition.LinkSupport
 		s.definitionLinkSupport = ptr != nil && *ptr
+	}
+
+	if td := params.Capabilities.TextDocument; td != nil && td.Completion != nil && td.Completion.CompletionItem != nil {
+		item := td.Completion.CompletionItem
+
+		if ptr := item.SnippetSupport; ptr != nil {
+			s.completionSnippets = *ptr
+		}
+
+		if ptr := item.LabelDetailsSupport; ptr != nil {
+			s.completionLabelDetails = *ptr
+		}
+
+		if ptr := item.CommitCharactersSupport; ptr != nil {
+			s.completionCommitCharacters = *ptr
+		}
+
+		s.completionDocumentationMarkdown = slices.Contains(item.DocumentationFormat, protocol.MarkupKindMarkdown)
 	}
 
 	return &protocol.InitializeResult{

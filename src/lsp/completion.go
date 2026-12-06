@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"bytes"
 	"context"
 	"fireball/ast"
 	"fireball/core"
@@ -8,6 +9,7 @@ import (
 	"fireball/sema"
 	"fireball/symbols"
 	"fireball/types"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -23,8 +25,9 @@ type completions struct {
 
 	root symbols.Scope
 
-	cursor core.Pos
-	node   ast.Node
+	cursor        core.Pos
+	requestCursor core.Pos
+	node          ast.Node
 
 	exprContext bool
 
@@ -44,20 +47,22 @@ func (s *Server) Completion(_ context.Context, params *protocol.CompletionParams
 	defer locker.Unlock()
 
 	// Get node at cursor
-	cursor := snapCursorLeft(file, toCorePos(params.Position))
+	requestCursor := toCorePos(params.Position)
+	cursor := snapCursorLeft(file, requestCursor)
 	node := ast.GetNodeAtPos(file.Ast, cursor)
 
 	// Construct completions
-	workspace := s.getWorkspace(file)
+	workspace, root := s.workspaceAndRoot(file)
 
 	c := completions{
-		s:         s,
-		workspace: workspace,
-		file:      file,
-		root:      file.Proj.GetRootScope(workspace.depMap),
-		cursor:    cursor,
-		node:      node,
-		seen:      make(map[string]struct{}),
+		s:             s,
+		workspace:     workspace,
+		file:          file,
+		root:          root,
+		cursor:        cursor,
+		requestCursor: requestCursor,
+		node:          node,
+		seen:          make(map[string]struct{}),
 	}
 
 	// Cursor based context completions
@@ -65,6 +70,11 @@ func (s *Server) Completion(_ context.Context, params *protocol.CompletionParams
 		// Import context completions
 		if imp := ast.GetClosestParent[*ast.Import](node); imp != nil {
 			c.Import(imp)
+			return c.Build(), nil
+		}
+
+		// Attribute context completions
+		if c.AttributeContext() {
 			return c.Build(), nil
 		}
 
@@ -83,6 +93,11 @@ func (s *Server) Completion(_ context.Context, params *protocol.CompletionParams
 			return c.Build(), nil
 		}
 
+		// Offsetof field completions
+		if c.OffsetOfField() {
+			return c.Build(), nil
+		}
+
 		// Name contexts
 		if c.NameContext() {
 			return c.Build(), nil
@@ -90,6 +105,11 @@ func (s *Server) Completion(_ context.Context, params *protocol.CompletionParams
 
 		// Union match patterns
 		if c.UnionPatternCasePath() {
+			return c.Build(), nil
+		}
+
+		// Match arm pattern completions
+		if c.MatchPattern() {
 			return c.Build(), nil
 		}
 
@@ -116,12 +136,11 @@ func (s *Server) Completion(_ context.Context, params *protocol.CompletionParams
 		}
 	}
 
-	// Get top level module completions
-	c.RootModule()
-
-	// Get imported completions
-	for _, imp := range file.Ast.Imports {
-		c.Imported(imp)
+	// Add narrower scopes first: items are deduplicated by label with the first
+	// occurrence winning. Locals, parameters, type parameters and associated
+	// members therefore shadow file-level, imported and core symbols.
+	if !core.IsNil(node) {
+		c.EnclosingDecl(ast.GetClosestParent[ast.Decl](node))
 	}
 
 	// Get file declaration completions
@@ -129,15 +148,21 @@ func (s *Server) Completion(_ context.Context, params *protocol.CompletionParams
 		c.Decl(file, decl, 0)
 	}
 
-	// Cursor inside a declaration
-	if !core.IsNil(node) {
-		c.EnclosingDecl(ast.GetClosestParent[ast.Decl](node))
+	// Get imported completions
+	for _, imp := range file.Ast.Imports {
+		c.Imported(imp)
 	}
 
 	// Implicitly imported core symbols
 	if module, sameModule := c.coreModule(); module != nil {
 		c.ModuleSymbol(module, sameModule, false)
 	}
+
+	// Get top level module completions
+	c.RootModule()
+
+	// Keywords and declarations
+	c.Keywords()
 
 	// Expression snippets
 	if c.exprContext {
@@ -153,15 +178,15 @@ func (s *Server) Completion(_ context.Context, params *protocol.CompletionParams
 func (c *completions) Import(imp *ast.Import) {
 	// Error recovery can leave leaves with empty tokens in the path and symbol list
 	path := validLeaves(imp.Path)
-	imported := validLeaves(imp.Symbols)
 
 	// Alias zone ('import path as |')
 	if imp.Alias != nil && imp.Alias.Token.Text != "" && imp.Alias.Range().Contains(c.cursor) {
 		return
 	}
 
-	// Symbol import zone ('import path:: { | }')
-	if len(path) > 0 && len(imported) > 0 && c.cursor.GreaterThan(path[len(path)-1].Range().End) {
+	// Symbol import zone ('import path:: { | }'). The symbol list can be empty
+	// while typing, so detect the braces instead of relying on parsed symbols.
+	if len(path) > 0 && c.importSymbolZone(path[len(path)-1]) {
 		c.ImportSymbol(path)
 		return
 	}
@@ -196,12 +221,23 @@ func (c *completions) Import(imp *ast.Import) {
 	}
 
 	for _, child := range module.Children {
-		c.Add(protocol.CompletionItem{
-			Kind:   protocol.CompletionItemKindModule,
-			Label:  child.Name,
-			Detail: protocol.NewOptional(moduleDetail(child)),
-		})
+		c.Add(c.moduleItem(child.Name, moduleDetail(child)))
 	}
+}
+
+// importSymbolZone reports whether the cursor is inside the '{ ... }' symbol
+// list of an import. The parsed symbol list may still be empty while typing.
+func (c *completions) importSymbolZone(lastPathLeaf *ast.Leaf) bool {
+	if lastPathLeaf == nil || !c.cursor.GreaterThan(lastPathLeaf.Range().End) {
+		return false
+	}
+
+	text, ok := c.sourceBetween(lastPathLeaf.Range().End, c.cursor)
+	if !ok {
+		return false
+	}
+
+	return bytes.ContainsRune(text, '{')
 }
 
 func (c *completions) ImportSymbol(path []*ast.Leaf) {
@@ -221,8 +257,32 @@ func (c *completions) ImportSymbol(path []*ast.Leaf) {
 		return a.Token.Text == b.Token.Text
 	})
 
-	// Skip already imported symbols
+	// Skip symbols that are already explicitly imported from this module.
+	for name := range c.importedSymbolNames(path) {
+		c.seen[name] = struct{}{}
+	}
+
 	c.ModuleSymbol(module, sameModule, false)
+}
+
+func (c *completions) importedSymbolNames(path []*ast.Leaf) map[string]struct{} {
+	names := make(map[string]struct{})
+
+	for _, imp := range c.file.Ast.Imports {
+		importPath := validLeaves(imp.Path)
+
+		if !slices.EqualFunc(importPath, path, func(a, b *ast.Leaf) bool {
+			return a.Token.Text == b.Token.Text
+		}) {
+			continue
+		}
+
+		for _, symbol := range validLeaves(imp.Symbols) {
+			names[symbol.Token.Text] = struct{}{}
+		}
+	}
+
+	return names
 }
 
 // Imported
@@ -255,12 +315,7 @@ func (c *completions) ImportedModule(imp *ast.Import) {
 		detail.WriteString(name.Token.Text)
 	}
 
-	c.Add(protocol.CompletionItem{
-		Kind:       protocol.CompletionItemKindModule,
-		Label:      name,
-		InsertText: protocol.NewOptional(name + "::"),
-		Detail:     protocol.NewOptional(detail.String()),
-	})
+	c.Add(c.moduleItem(name, detail.String()))
 }
 
 func (c *completions) ImportedSymbols(imp *ast.Import) {
@@ -292,11 +347,7 @@ func (c *completions) ImportedSymbols(imp *ast.Import) {
 
 func (c *completions) RootModule() {
 	// Current project
-	c.Add(protocol.CompletionItem{
-		Kind:   protocol.CompletionItemKindModule,
-		Label:  c.file.Proj.Config.Name,
-		Detail: protocol.NewOptional(c.file.Proj.Config.Name),
-	})
+	c.Add(c.moduleItem(c.file.Proj.Config.Name, c.file.Proj.Config.Name))
 
 	// Dependencies
 	coreDep := project.Dependency{Path: "core"}
@@ -311,20 +362,23 @@ func (c *completions) RootModule() {
 			continue
 		}
 
-		c.Add(protocol.CompletionItem{
-			Kind:   protocol.CompletionItemKindModule,
-			Label:  proj.Config.Name,
-			Detail: protocol.NewOptional(proj.Config.Name),
-		})
+		c.Add(c.moduleItem(proj.Config.Name, proj.Config.Name))
 	}
 
 	if proj, ok := c.workspace.depMap[coreDep]; ok {
-		c.Add(protocol.CompletionItem{
-			Kind:   protocol.CompletionItemKindModule,
-			Label:  proj.Config.Name,
-			Detail: protocol.NewOptional(proj.Config.Name),
-		})
+		c.Add(c.moduleItem(proj.Config.Name, proj.Config.Name))
 	}
+}
+
+func (c *completions) moduleItem(name, detail string) protocol.CompletionItem {
+	item := protocol.CompletionItem{
+		Kind:   protocol.CompletionItemKindModule,
+		Label:  name,
+		Detail: protocol.NewOptional(detail),
+	}
+
+	c.setLabelDetails(&item, "", detail)
+	return item
 }
 
 // coreModule returns the language core module and whether the file being
@@ -408,11 +462,7 @@ func (c *completions) NamespaceModule(module *project.Module, prefix []*ast.Leaf
 
 	// Submodules
 	for _, child := range module.Children {
-		c.Add(protocol.CompletionItem{
-			Kind:   protocol.CompletionItemKindModule,
-			Label:  child.Name,
-			Detail: protocol.NewOptional(moduleDetail(child)),
-		})
+		c.Add(c.moduleItem(child.Name, moduleDetail(child)))
 	}
 
 	// Symbols
@@ -462,8 +512,19 @@ func (c *completions) NameContext() bool {
 			return false
 		}
 
-		if fn, ok := n.(*ast.Func); ok && c.funcName(fn) {
-			// Declaration name: no completions
+		switch n := n.(type) {
+		case *ast.Func:
+			if c.funcName(n) {
+				// Declaration name: no completions
+				return true
+			}
+
+		case *ast.Field, *ast.Param, *ast.TypeParam, *ast.EnumCase,
+			*ast.UnionCase, *ast.UnionCaseField, *ast.AssociatedType,
+			*ast.Mod:
+			// These nodes only contain a name and, for some of them, a type or
+			// an expression. Those type/expression children were already
+			// excluded above, so the cursor is in a name-only position.
 			return true
 		}
 	}
@@ -484,22 +545,14 @@ func (c *completions) afterDeclKeyword() bool {
 
 	text := source.lines[line]
 
-	isIdent := func(b byte) bool {
-		return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-	}
-
-	isSpace := func(b byte) bool {
-		return b == ' ' || b == '\t' || b == '\r' || b == '\n'
-	}
-
 	// Word being completed
-	for col > 0 && isIdent(text[col-1]) {
+	for col > 0 && isIdentifierByte(text[col-1]) {
 		col--
 	}
 
 	// Whitespace before the word, crossing lines upward
 	for {
-		for col > 0 && isSpace(text[col-1]) {
+		for col > 0 && isSpaceByte(text[col-1]) {
 			col--
 		}
 
@@ -519,7 +572,7 @@ func (c *completions) afterDeclKeyword() bool {
 	// The identifier before the whitespace decides
 	end := col
 
-	for col > 0 && isIdent(text[col-1]) {
+	for col > 0 && isIdentifierByte(text[col-1]) {
 		col--
 	}
 
@@ -529,6 +582,189 @@ func (c *completions) afterDeclKeyword() bool {
 	}
 
 	return false
+}
+
+// attributeText returns the text after an unfinished '#[' up to the cursor.
+func (c *completions) attributeText() (string, bool) {
+	text, ok := c.sourceBetween(core.Pos{Line: 1, Column: 1}, c.cursor)
+	if !ok {
+		return "", false
+	}
+
+	open := bytes.LastIndex(text, []byte("#["))
+	if open < 0 {
+		return "", false
+	}
+
+	closed := bytes.LastIndexByte(text, ']')
+	if open <= closed {
+		return "", false
+	}
+
+	// Attribute groups start at the beginning of a line (ignoring indentation).
+	// This avoids treating a '#[' inside a string or comment as an attribute.
+	lineStart := bytes.LastIndexByte(text[:open], '\n') + 1
+
+	for _, b := range text[lineStart:open] {
+		if b != ' ' && b != '\t' && b != '\r' {
+			return "", false
+		}
+	}
+
+	return string(text[open+2:]), true
+}
+
+// AttributeContext provides attribute names and known attribute argument values.
+func (c *completions) AttributeContext() bool {
+	text, ok := c.attributeText()
+	if !ok {
+		return false
+	}
+
+	lastOpen := strings.LastIndexByte(text, '(')
+	lastClose := strings.LastIndexByte(text, ')')
+
+	if lastOpen <= lastClose {
+		c.attributeNames()
+		return true
+	}
+
+	name := attributeName(text)
+	args := text[lastOpen+1:]
+
+	switch name {
+	case "repr":
+		for _, value := range []string{"Fireball", "C", "Packed", "Union"} {
+			c.addAttributeValue(value, value)
+		}
+
+	case "intrinsic":
+		for _, value := range []string{"syscall", "memcpy", "memmove", "memset", "volatile_read", "volatile_write"} {
+			c.addAttributeValue(value, value)
+		}
+
+	case "cfg":
+		c.cfgAttributeValues(args)
+	}
+
+	return true
+}
+
+func (c *completions) attributeNames() {
+	attributes := []struct {
+		name   string
+		insert string
+	}{
+		{"required", ""},
+		{"init", ""},
+		{"test", ""},
+		{"extern", ""},
+		{"link_name", "link_name($1)"},
+		{"intrinsic", "intrinsic($1)"},
+		{"repr", "repr($1)"},
+		{"cfg", "cfg($1)"},
+		{"deprecated", ""},
+	}
+
+	for _, attribute := range attributes {
+		item := protocol.CompletionItem{
+			Kind:  protocol.CompletionItemKindProperty,
+			Label: attribute.name,
+		}
+
+		if attribute.insert != "" && c.s.completionSnippets {
+			item.InsertTextFormat = protocol.InsertTextFormatSnippet
+			item.InsertText = protocol.NewOptional(attribute.insert)
+		}
+
+		c.AddPriority(item, completionPrioritySnippet)
+	}
+}
+
+func (c *completions) cfgAttributeValues(text string) {
+	insideString := strings.Count(text, "\"")%2 == 1
+
+	if insideString {
+		switch {
+		case strings.Contains(text, "target_os"):
+			for _, value := range []string{"windows", "linux", "macos"} {
+				c.addAttributeValue(value, value)
+			}
+
+		case strings.Contains(text, "target_family"):
+			for _, value := range []string{"windows", "unix"} {
+				c.addAttributeValue(value, value)
+			}
+
+		default:
+			for _, value := range []string{"windows", "linux", "macos", "unix"} {
+				c.addAttributeValue(value, value)
+			}
+		}
+
+		return
+	}
+
+	if strings.Contains(text, "target_os") && strings.Contains(text, "=") {
+		for _, value := range []string{"windows", "linux", "macos"} {
+			c.addAttributeValue(value, "\""+value+"\"")
+		}
+
+		return
+	}
+
+	if strings.Contains(text, "target_family") && strings.Contains(text, "=") {
+		for _, value := range []string{"windows", "unix"} {
+			c.addAttributeValue(value, "\""+value+"\"")
+		}
+
+		return
+	}
+
+	for _, value := range []string{"target_os", "target_family", "not", "all", "any"} {
+		c.addAttributeValue(value, value)
+	}
+}
+
+func (c *completions) addAttributeValue(label, insert string) {
+	c.AddPriority(protocol.CompletionItem{
+		Kind:       protocol.CompletionItemKindEnumMember,
+		Label:      label,
+		InsertText: protocol.NewOptional(insert),
+	}, completionPriorityConstant)
+}
+
+func attributeName(text string) string {
+	start := 0
+	depth := 0
+
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '(':
+			depth++
+
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+
+		case ',':
+			if depth == 0 {
+				start = i + 1
+			}
+		}
+	}
+
+	for start < len(text) && (text[start] == ' ' || text[start] == '\t' || text[start] == '\r' || text[start] == '\n') {
+		start++
+	}
+
+	end := start
+	for end < len(text) && isIdentifierByte(text[end]) {
+		end++
+	}
+
+	return text[start:end]
 }
 
 func (c *completions) funcName(fn *ast.Func) bool {
@@ -610,6 +846,11 @@ func (c *completions) Types(typ ast.Type) {
 		}
 	}
 
+	c.Add(protocol.CompletionItem{
+		Kind:  protocol.CompletionItemKindClass,
+		Label: "never",
+	})
+
 	// Types in scope (type parameters, 'Self')
 	c.scopeTypes(ast.GetClosestParent[ast.Decl](c.node))
 
@@ -649,17 +890,130 @@ func (c *completions) InitializerCasePath(target *ast.IdentifierType) bool {
 }
 
 func (c *completions) TypePath(prefix []*ast.Leaf) {
-	scope, ok := sema.GetScope(c.root, prefix)
-	if !ok {
-		return
+	if scope, ok := sema.GetScope(c.root, prefix); ok {
+		if module, ok := scope.(*project.Module); ok {
+			c.NamespaceModule(module, prefix, true)
+			return
+		}
 	}
 
-	module, ok := scope.(*project.Module)
-	if !ok {
-		return
+	if typ, ok := c.typePathType(prefix); ok {
+		c.TypeMember(typ)
+	}
+}
+
+func (c *completions) typePathType(prefix []*ast.Leaf) (types.Type, bool) {
+	if len(prefix) == 0 {
+		return nil, false
 	}
 
-	c.NamespaceModule(module, prefix, true)
+	if len(prefix) > 1 {
+		if scope, ok := sema.GetScope(c.root, prefix[:len(prefix)-1]); ok {
+			if module, ok := scope.(*project.Module); ok {
+				if symbol, ok := module.GetSymbol(symbols.Type, prefix[len(prefix)-1].Token.Text); ok {
+					return symbol.Type, true
+				}
+			}
+		}
+	}
+
+	if len(prefix) != 1 {
+		return nil, false
+	}
+
+	name := prefix[0].Token.Text
+
+	if name == "Self" {
+		if typ := c.enclosingSelfType(); typ != nil {
+			return typ, true
+		}
+	}
+
+	if typ := c.typeParameter(name); typ != nil {
+		return typ, true
+	}
+
+	if kind, ok := types.GetPrimitiveByName(name); ok {
+		return types.GetPrimitive(kind), true
+	}
+
+	for _, decl := range c.file.Ast.Decls {
+		if decl.Name() != nil && decl.Name().Token.Text == name {
+			if typ, ok := c.file.Sema.NodeTypes[decl]; ok {
+				return typ, true
+			}
+		}
+	}
+
+	for _, imp := range c.file.Ast.Imports {
+		if len(imp.Symbols) == 0 {
+			continue
+		}
+
+		scope, ok := sema.GetScope(c.root, validLeaves(imp.Path))
+		if !ok {
+			continue
+		}
+
+		for _, symbol := range validLeaves(imp.Symbols) {
+			if symbol.Token.Text != name {
+				continue
+			}
+
+			if resolved, ok := scope.GetSymbol(symbols.Type, name); ok {
+				return resolved.Type, true
+			}
+		}
+	}
+
+	return nil, false
+}
+
+func (c *completions) enclosingSelfType() types.Type {
+	if impl := ast.GetClosestParent[*ast.Impl](c.node); !core.IsNil(impl) {
+		if typ, ok := c.file.Sema.NodeTypes[impl.Type]; ok {
+			return typ
+		}
+	}
+
+	if iface := ast.GetClosestParent[*ast.Interface](c.node); !core.IsNil(iface) {
+		if typ, ok := c.file.Sema.NodeTypes[iface]; ok {
+			return typ
+		}
+	}
+
+	return nil
+}
+
+func (c *completions) typeParameter(name string) types.Type {
+	for n := c.node; !core.IsNil(n); n = n.Parent() {
+		var params []*ast.TypeParam
+
+		switch decl := n.(type) {
+		case *ast.Struct:
+			params = decl.TypeParams
+		case *ast.Union:
+			params = decl.TypeParams
+		case *ast.Interface:
+			params = decl.TypeParams
+		case *ast.Impl:
+			params = decl.TypeParams
+		case *ast.Func:
+			params = decl.TypeParams
+		}
+
+		for _, param := range params {
+			if param.Name == nil || param.Name.Token.Text != name {
+				continue
+			}
+
+			if typ, ok := c.file.Sema.NodeTypes[param]; ok {
+				return typ
+			}
+		}
+	}
+
+	return nil
 }
 
 func (c *completions) scopeTypes(decl ast.Decl) {
@@ -798,7 +1152,7 @@ func (c *completions) Fields(t *types.Struct, modPath []string) {
 		item := protocol.CompletionItem{
 			Kind:   protocol.CompletionItemKindField,
 			Label:  field.Name,
-			Detail: protocol.NewOptional(field.Type.String()),
+			Detail: protocol.NewOptional(visibleTypeString(c.file, c.root, field.Type)),
 		}
 
 		// Documentation
@@ -810,7 +1164,8 @@ func (c *completions) Fields(t *types.Struct, modPath []string) {
 		if structNode := c.workspace.ctx.TypeEnv.GetStructNode(lookup); structNode != nil {
 			for _, fieldNode := range structNode.Fields {
 				if fieldNode.Name.Token.Text == field.Name {
-					item.Documentation = c.s.markup(fieldNode.Documentation)
+					item.Detail = protocol.NewOptional(c.s.signature(c.file, c.root, fieldNode))
+					item.Documentation = c.s.completionMarkup(symbolDocumentation(fieldNode))
 					item.Tags = completionTags(fieldNode)
 
 					break
@@ -943,6 +1298,234 @@ func (c *completions) UnionCases(union *types.Union) {
 	}
 }
 
+// Match arm patterns
+
+func (c *completions) MatchPattern() bool {
+	arm := ast.GetClosestParent[*ast.Arm](c.node)
+
+	var match *ast.Match
+
+	if arm != nil {
+		inPattern := false
+
+		for _, pattern := range arm.Patterns {
+			if !pattern.Range().Contains(c.cursor) {
+				continue
+			}
+
+			// Allow completion while typing the first segment of a pattern,
+			// but leave already-qualified / complex patterns to their own
+			// contexts.
+			id, ok := pattern.(*ast.Identifier)
+			if !ok || len(id.Path) != 1 {
+				return false
+			}
+
+			inPattern = true
+		}
+
+		if !inPattern && !core.IsNil(arm.Body) && arm.Body.Range().Contains(c.cursor) {
+			return false
+		}
+
+		match = ast.GetClosestParent[*ast.Match](arm)
+	} else {
+		match = ast.GetClosestParent[*ast.Match](c.node)
+	}
+
+	if match == nil || !c.cursor.GreaterThan(match.Value.Range().End) {
+		return false
+	}
+
+	info, ok := c.file.Sema.ExprInfos[match.Value]
+	if !ok || info.Invalid() {
+		return false
+	}
+
+	// Hide cases that already have arms in this match.
+	for name := range c.matchedCaseNames(match) {
+		c.seen[name] = struct{}{}
+	}
+
+	switch typ := info.Type.(type) {
+	case *types.Union:
+		c.MatchUnionCases(typ)
+
+	case *types.Enum:
+		qualifier := visibleExpressionTypeName(c.file, c.root, typ)
+
+		for _, cas := range typ.Cases {
+			detail := qualifier + "::" + cas.Name
+
+			if node := c.enumCaseNode(typ, cas.Name); node != nil {
+				detail = c.s.signature(c.file, c.root, node)
+			}
+
+			c.addMatchCase(cas.Name, qualifier+"::"+cas.Name, detail, qualifier)
+		}
+
+	case *types.Primitive:
+		if typ.Kind != types.Bool {
+			return false
+		}
+
+		c.AddPriority(protocol.CompletionItem{
+			Kind:       protocol.CompletionItemKindValue,
+			Label:      "true",
+			InsertText: protocol.NewOptional("true"),
+		}, completionPriorityConstant)
+
+		c.AddPriority(protocol.CompletionItem{
+			Kind:       protocol.CompletionItemKindValue,
+			Label:      "false",
+			InsertText: protocol.NewOptional("false"),
+		}, completionPriorityConstant)
+
+	default:
+		return false
+	}
+
+	c.AddPriority(protocol.CompletionItem{
+		Kind:       protocol.CompletionItemKindKeyword,
+		Label:      "_",
+		InsertText: protocol.NewOptional("_"),
+		Detail:     protocol.NewOptional("wildcard pattern"),
+	}, completionPrioritySnippet)
+
+	return true
+}
+
+func (c *completions) MatchUnionCases(union *types.Union) {
+	qualifier := visibleExpressionTypeName(c.file, c.root, union)
+
+	cases := union.Cases
+	if len(cases) == 0 && union.Generic != nil {
+		cases = union.Generic.Cases
+	}
+
+	for _, cas := range cases {
+		detail := qualifier + "::" + cas.Name
+
+		if node := c.unionCaseNode(union, cas.Name); node != nil {
+			detail = c.s.signature(c.file, c.root, node)
+		}
+
+		c.addMatchCase(cas.Name, qualifier+"::"+cas.Name, detail, qualifier)
+	}
+}
+
+func (c *completions) addMatchCase(name, insert, detail, description string) {
+	item := protocol.CompletionItem{
+		Kind:       protocol.CompletionItemKindEnumMember,
+		Label:      name,
+		Detail:     protocol.NewOptional(detail),
+		InsertText: protocol.NewOptional(insert),
+	}
+
+	c.setLabelDetails(&item, "", description)
+	c.AddPriority(item, completionPriorityConstant)
+}
+
+func (c *completions) unionCaseNode(union *types.Union, name string) *ast.UnionCase {
+	lookup := union
+
+	if union.Generic != nil {
+		lookup = union.Generic
+	}
+
+	node := c.workspace.ctx.TypeEnv.GetUnionNode(lookup)
+	if node == nil {
+		return nil
+	}
+
+	for _, cas := range node.Cases {
+		if cas.Name.Token.Text == name {
+			return cas
+		}
+	}
+
+	return nil
+}
+
+func (c *completions) enumCaseNode(enum *types.Enum, name string) *ast.EnumCase {
+	node := c.workspace.ctx.TypeEnv.GetEnumNode(enum)
+	if node == nil {
+		return nil
+	}
+
+	for _, cas := range node.Cases {
+		if cas.Name.Token.Text == name {
+			return cas
+		}
+	}
+
+	return nil
+}
+
+func (c *completions) matchedCaseNames(match *ast.Match) map[string]struct{} {
+	names := make(map[string]struct{})
+
+	for _, arm := range match.Arms {
+		patterns := c.file.Sema.ArmPatterns[arm]
+
+		if len(patterns) > 0 {
+			for _, pattern := range patterns {
+				switch p := pattern.(type) {
+				case *sema.UnionPattern:
+					if p.Case != nil {
+						names[p.Case.Name] = struct{}{}
+					}
+
+				case *sema.ExprPattern:
+					if info, ok := c.file.Sema.ExprInfos[p.Expr]; ok {
+						switch node := info.Node.(type) {
+						case *ast.EnumCase:
+							names[node.Name.Token.Text] = struct{}{}
+
+						case *ast.UnionCase:
+							names[node.Name.Token.Text] = struct{}{}
+						}
+					}
+
+					recordExprPatternName(names, p.Expr)
+				}
+			}
+
+			continue
+		}
+
+		for _, pattern := range arm.Patterns {
+			recordExprPatternName(names, pattern)
+		}
+	}
+
+	return names
+}
+
+func recordExprPatternName(names map[string]struct{}, expr ast.Expr) {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		if len(e.Path) > 0 {
+			name := e.Path[len(e.Path)-1].Name.Token.Text
+			if name != "_" {
+				names[name] = struct{}{}
+			}
+		}
+
+	case *ast.StructInitializer:
+		if typ, ok := e.Type.(*ast.IdentifierType); ok && len(typ.Path) > 0 {
+			names[typ.Path[len(typ.Path)-1].Name.Token.Text] = struct{}{}
+		}
+
+	case *ast.Bool:
+		if e.Value {
+			names["true"] = struct{}{}
+		} else {
+			names["false"] = struct{}{}
+		}
+	}
+}
+
 // Field lists
 
 func (c *completions) FieldList() bool {
@@ -1012,6 +1595,42 @@ func (c *completions) FieldList() bool {
 
 	// Fields
 	c.Fields(t, modulePath(c.file))
+	return true
+}
+
+// OffsetOfField provides field completions for the field argument of offsetof.
+func (c *completions) OffsetOfField() bool {
+	offset := ast.GetClosestParent[*ast.OffsetOf](c.node)
+	if offset == nil || core.IsNil(offset.Type) || !c.cursor.GreaterThan(offset.Type.Range().End) {
+		return false
+	}
+
+	typ, ok := c.file.Sema.NodeTypes[offset.Type]
+	if !ok {
+		if id, ok := offset.Type.(*ast.IdentifierType); ok {
+			typ, ok = resolveIdentifierType(c.file, id)
+		}
+	}
+
+	if !ok {
+		return false
+	}
+
+	if alias, ok := typ.(*types.Alias); ok {
+		typ = alias.Type
+	}
+
+	switch t := typ.(type) {
+	case *types.Struct:
+		c.Fields(t, modulePath(c.file))
+
+	case *types.Tuple:
+		c.Fields(t.Underlying().(*types.Struct), modulePath(c.file))
+
+	default:
+		return false
+	}
+
 	return true
 }
 
@@ -1087,11 +1706,12 @@ func (c *completions) UnionInitializerFields(initializer *ast.StructInitializer,
 		item := protocol.CompletionItem{
 			Kind:   protocol.CompletionItemKindField,
 			Label:  field.Name,
-			Detail: protocol.NewOptional(field.Type.String()),
+			Detail: protocol.NewOptional(visibleTypeString(c.file, c.root, field.Type)),
 		}
 
 		if node := caseNode.Field(field.Name); node != nil {
-			item.Documentation = c.s.markup(node.Documentation)
+			item.Detail = protocol.NewOptional(c.s.signature(c.file, c.root, node))
+			item.Documentation = c.s.completionMarkup(symbolDocumentation(node))
 		}
 
 		c.Add(item)
@@ -1162,14 +1782,23 @@ func (c *completions) EnclosingLocalVar(node ast.Node) {
 					break
 				}
 
-				if local, ok := stmt.(*ast.Var); ok && c.cursor.GreaterThan(local.Name.Range().End) {
-					c.Add(protocol.CompletionItem{
-						Kind:   protocol.CompletionItemKindVariable,
-						Label:  local.Name.Token.Text,
-						Detail: protocol.NewOptional(typeString(c.file, local, local.Type)),
-					})
+				if local, ok := stmt.(*ast.Var); ok {
+					c.addLocalVar(local)
 				}
 			}
+
+		case *ast.For:
+			local, ok := scope.Initializer.(*ast.Var)
+			if !ok {
+				break
+			}
+
+			// The variable is not in scope inside its own initializer expression.
+			if !core.IsNil(local.Initializer) && local.Initializer.Range().Contains(c.cursor) {
+				break
+			}
+
+			c.addLocalVar(local)
 
 		case *ast.Arm:
 			if child == scope.Body {
@@ -1177,6 +1806,18 @@ func (c *completions) EnclosingLocalVar(node ast.Node) {
 			}
 		}
 	}
+}
+
+func (c *completions) addLocalVar(local *ast.Var) {
+	if local == nil || local.Name == nil || local.Name.Token.Text == "" || !c.cursor.GreaterThan(local.Name.Range().End) {
+		return
+	}
+
+	c.AddPriority(protocol.CompletionItem{
+		Kind:   protocol.CompletionItemKindVariable,
+		Label:  local.Name.Token.Text,
+		Detail: protocol.NewOptional(c.s.signature(c.file, c.root, local)),
+	}, completionPriorityLocal)
 }
 
 func (c *completions) EnclosingArmBindings(arm *ast.Arm) {
@@ -1196,21 +1837,21 @@ func (c *completions) EnclosingArmBindings(arm *ast.Arm) {
 			continue
 		}
 
-		c.Add(protocol.CompletionItem{
+		c.AddPriority(protocol.CompletionItem{
 			Kind:   protocol.CompletionItemKindVariable,
 			Label:  binding.Local.Token.Text,
-			Detail: protocol.NewOptional(typ.String()),
-		})
+			Detail: protocol.NewOptional(visibleTypeString(c.file, c.root, typ)),
+		}, completionPriorityLocal)
 	}
 }
 
 func (c *completions) EnclosingParam(params []*ast.Param) {
 	for _, param := range params {
-		c.Add(protocol.CompletionItem{
-			Kind:   protocol.CompletionItemKindTypeParameter,
+		c.AddPriority(protocol.CompletionItem{
+			Kind:   protocol.CompletionItemKindVariable,
 			Label:  param.Name.Token.Text,
-			Detail: protocol.NewOptional(typeString(c.file, param, param.Type)),
-		})
+			Detail: protocol.NewOptional(c.s.signature(c.file, c.root, param)),
+		}, completionPriorityParam)
 	}
 }
 
@@ -1226,16 +1867,162 @@ func (c *completions) EnclosingReceiver(receiver *ast.Receiver) {
 		prefix = "mut &"
 	}
 
-	c.Add(protocol.CompletionItem{
-		Kind:   protocol.CompletionItemKindTypeParameter,
+	c.AddPriority(protocol.CompletionItem{
+		Kind:   protocol.CompletionItemKindVariable,
 		Label:  "self",
-		Detail: protocol.NewOptional(prefix + typeString(c.file, impl, impl.Type)),
-	})
+		Detail: protocol.NewOptional(prefix + typeString(c.file, c.root, impl, impl.Type)),
+	}, completionPriorityParam)
 }
 
 // Utils
 
+func (c *completions) Keywords() {
+	if core.IsNil(c.node) {
+		c.topLevelKeywords()
+		return
+	}
+
+	inBlock := ast.GetClosestParent[*ast.Block](c.node) != nil
+	inExpression := ast.GetClosestParent[ast.Expr](c.node) != nil || c.inExpressionSlot()
+	impl := ast.GetClosestParent[*ast.Impl](c.node)
+	iface := ast.GetClosestParent[*ast.Interface](c.node)
+	inTypeBody := ast.GetClosestParent[*ast.Struct](c.node) != nil ||
+		ast.GetClosestParent[*ast.Union](c.node) != nil ||
+		ast.GetClosestParent[*ast.Enum](c.node) != nil
+
+	switch {
+	case inBlock:
+		c.addKeyword("var", "")
+		c.addKeyword("if", "if ($1)")
+		c.addKeyword("match", "match ($1)")
+		c.addKeyword("while", "while ($1)")
+		c.addKeyword("for", "for ($1)")
+		c.addKeyword("return", "return $1")
+		c.addKeyword("break", "")
+		c.addKeyword("continue", "")
+
+	case inExpression:
+		// Expression keywords are added below.
+
+	case impl != nil:
+		c.addKeyword("pub", "")
+		c.addKeyword("func", "")
+		c.addKeyword("const", "")
+		c.addKeyword("type", "")
+
+	case iface != nil:
+		c.addKeyword("func", "")
+		c.addKeyword("const", "")
+		c.addKeyword("type", "")
+
+	case inTypeBody:
+		// No declaration keywords inside struct/union/enum member lists.
+
+	default:
+		c.topLevelKeywords()
+	}
+
+	if inExpression || c.exprContext {
+		c.addKeyword("true", "")
+		c.addKeyword("false", "")
+		c.addKeyword("null", "")
+		c.addKeyword("with", "")
+		c.addKeyword("as", "")
+		c.addKeyword("or", "")
+	}
+}
+
+func (c *completions) inExpressionSlot() bool {
+	for n := c.node; !core.IsNil(n); n = n.Parent() {
+		switch node := n.(type) {
+		case *ast.Var:
+			if !core.IsNil(node.Initializer) && c.cursor.GreaterThan(slotStart(node.Name, node.Type)) {
+				return true
+			}
+
+		case *ast.Const:
+			if !core.IsNil(node.Value) && c.cursor.GreaterThan(slotStart(node.Name_, node.Type)) {
+				return true
+			}
+
+		case *ast.GlobalVar:
+			if !core.IsNil(node.Initializer) && c.cursor.GreaterThan(slotStart(node.Name_, node.Type)) {
+				return true
+			}
+
+		case *ast.AssociatedConst:
+			if !core.IsNil(node.Value) && c.cursor.GreaterThan(slotStart(node.Name, node.Type)) {
+				return true
+			}
+
+		case *ast.EnumCase:
+			if !core.IsNil(node.Value) && c.cursor.GreaterThan(node.Name.Range().End) {
+				return true
+			}
+
+		case *ast.FieldInitializer:
+			if !core.IsNil(node.Value) && node.Name != nil && c.cursor.GreaterThan(node.Name.Range().End) {
+				return true
+			}
+
+		case *ast.Call:
+			if c.cursor.GreaterThan(node.Callee.Range().End) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func slotStart(name *ast.Leaf, typ ast.Type) core.Pos {
+	if name == nil {
+		return core.Pos{}
+	}
+
+	start := name.Range().End
+
+	if !core.IsNil(typ) && typ.Range().End.GreaterThan(start) {
+		start = typ.Range().End
+	}
+
+	return start
+}
+
+func (c *completions) topLevelKeywords() {
+	c.addKeyword("mod", "")
+	c.addKeyword("import", "")
+	c.addKeyword("pub", "")
+	c.addKeyword("struct", "")
+	c.addKeyword("enum", "")
+	c.addKeyword("union", "")
+	c.addKeyword("interface", "")
+	c.addKeyword("impl", "")
+	c.addKeyword("type", "")
+	c.addKeyword("const", "")
+	c.addKeyword("var", "")
+	c.addKeyword("func", "")
+}
+
+func (c *completions) addKeyword(label, snippet string) {
+	item := protocol.CompletionItem{
+		Kind:  protocol.CompletionItemKindKeyword,
+		Label: label,
+	}
+
+	if snippet != "" && c.s.completionSnippets {
+		item.InsertTextFormat = protocol.InsertTextFormatSnippet
+		item.InsertText = protocol.NewOptional(snippet)
+	}
+
+	c.AddPriority(item, completionPrioritySnippet)
+}
+
 func (c *completions) ExprSnippets() {
+	if !c.s.completionSnippets {
+		return
+	}
+
 	c.Add(protocol.CompletionItem{
 		Kind:             protocol.CompletionItemKindSnippet,
 		Label:            "sizeof",
@@ -1269,22 +2056,23 @@ func (c *completions) AssociatedConst(file *project.File, assoc *ast.AssociatedC
 	c.Add(protocol.CompletionItem{
 		Kind:          protocol.CompletionItemKindConstant,
 		Label:         assoc.Name.Token.Text,
-		Detail:        protocol.NewOptional(constHoverLabel(file, "", "", assoc.Type, assoc.Value)),
-		Documentation: c.s.markup(assoc.Documentation),
+		Detail:        protocol.NewOptional(c.s.signature(c.file, c.root, assoc)),
+		Documentation: c.s.completionMarkup(symbolDocumentation(assoc)),
 		Tags:          completionTags(assoc),
 	})
 }
 
 func (c *completions) AssociatedType(file *project.File, assoc *ast.AssociatedType) {
 	item := protocol.CompletionItem{
-		Kind:  protocol.CompletionItemKindTypeParameter,
-		Label: assoc.Name.Token.Text,
-		Tags:  completionTags(assoc),
+		Kind:          protocol.CompletionItemKindTypeParameter,
+		Label:         assoc.Name.Token.Text,
+		Detail:        protocol.NewOptional(c.s.signature(c.file, c.root, assoc)),
+		Documentation: c.s.completionMarkup(symbolDocumentation(assoc)),
+		Tags:          completionTags(assoc),
 	}
 
 	if !core.IsNil(assoc.Type) {
 		item.Kind = getAstTypeCompletionKind(file, assoc.Type)
-		item.Detail = protocol.NewOptional(typeString(file, assoc, assoc.Type))
 	}
 
 	c.Add(item)
@@ -1294,7 +2082,7 @@ func (c *completions) Self(parent ast.Type) {
 	detail := ""
 
 	if !core.IsNil(parent) {
-		detail = parent.String()
+		detail = typeString(c.file, c.root, nil, parent)
 	}
 
 	c.Add(protocol.CompletionItem{
@@ -1307,8 +2095,9 @@ func (c *completions) Self(parent ast.Type) {
 func (c *completions) TypeParams(params []*ast.TypeParam) {
 	for _, param := range params {
 		c.Add(protocol.CompletionItem{
-			Kind:  protocol.CompletionItemKindTypeParameter,
-			Label: param.Name.Token.Text,
+			Kind:   protocol.CompletionItemKindTypeParameter,
+			Label:  param.Name.Token.Text,
+			Detail: protocol.NewOptional(c.s.signature(c.file, c.root, param)),
 		})
 	}
 }
@@ -1374,15 +2163,15 @@ func (c *completions) StaticMember(member sema.MemberSymbol) {
 	// Enum case
 	case symbols.EnumCase:
 		item := protocol.CompletionItem{
-			Kind:   protocol.CompletionItemKindEnumMember,
-			Label:  member.Symbol.Name,
-			Detail: protocol.NewOptional(member.Type.String()),
-			Tags:   completionTags(member.Symbol.Node),
+			Kind:          protocol.CompletionItemKindEnumMember,
+			Label:         member.Symbol.Name,
+			Detail:        protocol.NewOptional(c.s.signature(c.file, c.root, member.Symbol.Node)),
+			Documentation: c.s.completionMarkup(symbolDocumentation(member.Symbol.Node)),
+			Tags:          completionTags(member.Symbol.Node),
 		}
 
 		if cas, ok := member.Symbol.Node.(*ast.EnumCase); ok {
 			item.Label = cas.Name.Token.Text
-			item.Documentation = c.s.markup(cas.Documentation)
 		}
 
 		c.Add(item)
@@ -1390,32 +2179,15 @@ func (c *completions) StaticMember(member sema.MemberSymbol) {
 	// Union case
 	case symbols.UnionCase:
 		item := protocol.CompletionItem{
-			Kind:  protocol.CompletionItemKindEnumMember,
-			Label: member.Symbol.Name,
-			Tags:  completionTags(member.Symbol.Node),
+			Kind:          protocol.CompletionItemKindEnumMember,
+			Label:         member.Symbol.Name,
+			Detail:        protocol.NewOptional(c.s.signature(c.file, c.root, member.Symbol.Node)),
+			Documentation: c.s.completionMarkup(symbolDocumentation(member.Symbol.Node)),
+			Tags:          completionTags(member.Symbol.Node),
 		}
 
 		if cas, ok := member.Symbol.Node.(*ast.UnionCase); ok {
 			item.Label = cas.Name.Token.Text
-			item.Documentation = c.s.markup(cas.Documentation)
-
-			if len(cas.Fields) > 0 {
-				var sb strings.Builder
-				sb.WriteString("{ ")
-
-				for i, field := range cas.Fields {
-					if i > 0 {
-						sb.WriteString(", ")
-					}
-
-					sb.WriteString(field.Name.Token.Text)
-					sb.WriteString(": ")
-					sb.WriteString(getTypeString(field.Type))
-				}
-
-				sb.WriteString(" }")
-				item.Detail = protocol.NewOptional(sb.String())
-			}
 		}
 
 		c.Add(item)
@@ -1435,7 +2207,7 @@ func (c *completions) StaticMember(member sema.MemberSymbol) {
 		c.Add(protocol.CompletionItem{
 			Kind:   protocol.CompletionItemKindConstant,
 			Label:  member.Symbol.Name,
-			Detail: protocol.NewOptional(member.Type.String()),
+			Detail: protocol.NewOptional(visibleTypeString(c.file, c.root, member.Type)),
 			Tags:   completionTags(member.Symbol.Node),
 		})
 
@@ -1461,20 +2233,159 @@ func (c *completions) StaticMember(member sema.MemberSymbol) {
 	}
 }
 
+const (
+	completionPriorityLocal    = 0
+	completionPriorityParam    = 5
+	completionPriorityField    = 10
+	completionPriorityFunction = 20
+	completionPriorityType     = 30
+	completionPriorityConstant = 40
+	completionPriorityModule   = 50
+	completionPrioritySnippet  = 60
+)
+
 func (c *completions) Add(item protocol.CompletionItem) {
+	c.AddPriority(item, completionPriorityForKind(item.Kind))
+}
+
+func (c *completions) AddPriority(item protocol.CompletionItem, priority int) {
 	if _, ok := c.seen[item.Label]; ok {
 		return
 	}
 
 	c.seen[item.Label] = struct{}{}
+	item.SortText = protocol.NewOptional(fmt.Sprintf("%02d_%s", priority, strings.ToLower(item.Label)))
+
+	c.setCommitCharacters(&item)
 	c.items = append(c.items, item)
 }
 
+func completionPriorityForKind(kind protocol.CompletionItemKind) int {
+	switch kind {
+	case protocol.CompletionItemKindField, protocol.CompletionItemKindVariable:
+		return completionPriorityField
+
+	case protocol.CompletionItemKindFunction, protocol.CompletionItemKindMethod:
+		return completionPriorityFunction
+
+	case protocol.CompletionItemKindClass, protocol.CompletionItemKindStruct,
+		protocol.CompletionItemKindEnum, protocol.CompletionItemKindInterface,
+		protocol.CompletionItemKindTypeParameter:
+		return completionPriorityType
+
+	case protocol.CompletionItemKindConstant, protocol.CompletionItemKindEnumMember:
+		return completionPriorityConstant
+
+	case protocol.CompletionItemKindModule:
+		return completionPriorityModule
+
+	case protocol.CompletionItemKindKeyword, protocol.CompletionItemKindSnippet:
+		return completionPrioritySnippet
+
+	default:
+		return completionPriorityConstant
+	}
+}
+
+func (c *completions) setCommitCharacters(item *protocol.CompletionItem) {
+	if !c.s.completionCommitCharacters || len(item.CommitCharacters) > 0 {
+		return
+	}
+
+	switch item.Kind {
+	case protocol.CompletionItemKindField, protocol.CompletionItemKindMethod,
+		protocol.CompletionItemKindProperty, protocol.CompletionItemKindVariable,
+		protocol.CompletionItemKindConstant, protocol.CompletionItemKindEnumMember:
+		item.CommitCharacters = []string{"."}
+
+	case protocol.CompletionItemKindFunction:
+		if c.exprContext {
+			if _, hasInsertText := item.InsertText.Get(); !hasInsertText {
+				item.CommitCharacters = []string{"("}
+			}
+		}
+	}
+}
+
+func (c *completions) setLabelDetails(item *protocol.CompletionItem, detail, description string) {
+	if !c.s.completionLabelDetails || (detail == "" && description == "") {
+		return
+	}
+
+	labelDetails := &protocol.CompletionItemLabelDetails{}
+
+	if detail != "" {
+		labelDetails.Detail = &detail
+	}
+
+	if description != "" {
+		labelDetails.Description = &description
+	}
+
+	item.LabelDetails = labelDetails
+}
+
 func (c *completions) Build() *protocol.CompletionList {
+	if editRange, ok := c.wordRange(); ok {
+		for i := range c.items {
+			if c.items[i].TextEdit != nil {
+				continue
+			}
+
+			text := c.items[i].Label
+
+			if insert, ok := c.items[i].InsertText.Get(); ok {
+				text = insert
+			}
+
+			c.items[i].TextEdit = &protocol.TextEdit{
+				Range:   editRange,
+				NewText: text,
+			}
+		}
+	}
+
 	return &protocol.CompletionList{
 		IsIncomplete: false,
 		Items:        c.items,
 	}
+}
+
+func (c *completions) wordRange() (protocol.Range, bool) {
+	source, ok := c.file.Source.(*Source)
+	if !ok {
+		return protocol.Range{}, false
+	}
+
+	line, byteOffset, ok := sourcePos(source, c.requestCursor)
+	if !ok {
+		return protocol.Range{}, false
+	}
+
+	text := source.lines[line]
+	start := byteOffset
+
+	for start > 0 && isIdentifierByte(text[start-1]) {
+		start--
+	}
+
+	startColumn := uint32(utf8.RuneCount(text[:start])) + 1
+
+	return protocol.Range{
+		Start: protocol.Position{
+			Line:      c.requestCursor.Line - 1,
+			Character: startColumn - 1,
+		},
+		End: toLspPos(c.requestCursor),
+	}, true
+}
+
+func isIdentifierByte(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func isSpaceByte(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
 func validLeaves(leaves []*ast.Leaf) []*ast.Leaf {
@@ -1550,6 +2461,39 @@ func snapCursorLeft(file *project.File, cursor core.Pos) core.Pos {
 	return cursor
 }
 
+// sourceBetween returns the source text in [start, end).
+func (c *completions) sourceBetween(start, end core.Pos) ([]byte, bool) {
+	source, ok := c.file.Source.(*Source)
+	if !ok {
+		return nil, false
+	}
+
+	startLine, startByte, ok := sourcePos(source, start)
+	if !ok {
+		return nil, false
+	}
+
+	endLine, endByte, ok := sourcePos(source, end)
+	if !ok || startLine > endLine || (startLine == endLine && startByte > endByte) {
+		return nil, false
+	}
+
+	if startLine == endLine {
+		return source.lines[startLine][startByte:endByte], true
+	}
+
+	var text []byte
+
+	text = append(text, source.lines[startLine][startByte:]...)
+
+	for line := startLine + 1; line < endLine; line++ {
+		text = append(text, source.lines[line]...)
+	}
+
+	text = append(text, source.lines[endLine][:endByte]...)
+	return text, true
+}
+
 // sourcePos converts a cursor position to a (line index, byte offset) pair.
 func sourcePos(source *Source, cursor core.Pos) (int, int, bool) {
 	if cursor.Line < 1 || cursor.Line > uint32(len(source.lines)) {
@@ -1572,60 +2516,70 @@ func sourcePos(source *Source, cursor core.Pos) (int, int, bool) {
 	return int(cursor.Line) - 1, byteOffset, true
 }
 
+func (s *Server) completionMarkup(documentation []*ast.Leaf) *protocol.MarkupContent {
+	content := s.markup(documentation)
+
+	if s.completionDocumentationMarkdown {
+		content.Kind = protocol.MarkupKindMarkdown
+	}
+
+	return content
+}
+
 func (c *completions) Decl(file *project.File, decl ast.Decl, overrideKind protocol.CompletionItemKind) {
 	if decl.Name() == nil {
 		return
 	}
 
+	signature := c.s.signature(c.file, c.root, decl)
+
 	item := protocol.CompletionItem{
 		Label:         decl.Name().Token.Text,
-		Documentation: c.s.markup(decl.Documentation()),
+		Detail:        protocol.NewOptional(signature),
+		Documentation: c.s.completionMarkup(symbolDocumentation(decl)),
 		Tags:          completionTags(decl),
 	}
+
+	labelDetails := ""
+	module := strings.Join(modulePath(file), "::")
 
 	switch decl := decl.(type) {
 	case *ast.TypeAlias:
 		item.Kind = getAstTypeCompletionKind(file, decl.Type)
-		item.Detail = protocol.NewOptional(decl.Type.String())
+		labelDetails = typeParamsSuffix(decl.TypeParams)
 
 	case *ast.Struct:
 		item.Kind = protocol.CompletionItemKindStruct
+		labelDetails = typeParamsSuffix(decl.TypeParams)
 
 	case *ast.Enum:
 		item.Kind = protocol.CompletionItemKindEnum
 
-		if typ, ok := file.Sema.NodeTypes[decl]; ok {
-			if enum, ok := typ.(*types.Enum); ok {
-				item.Detail = protocol.NewOptional(enum.CaseType.String())
-			}
-		}
-
 	case *ast.Union:
 		item.Kind = protocol.CompletionItemKindEnum
+		labelDetails = typeParamsSuffix(decl.TypeParams)
 
 	case *ast.Interface:
 		item.Kind = protocol.CompletionItemKindInterface
+		labelDetails = typeParamsSuffix(decl.TypeParams)
 
 	case *ast.Const:
 		item.Kind = protocol.CompletionItemKindConstant
-		item.Detail = protocol.NewOptional(constHoverLabel(file, "", "", decl.Type, decl.Value))
 		item.CommitCharacters = []string{"."}
 
 	case *ast.GlobalVar:
 		item.Kind = protocol.CompletionItemKindVariable
-		item.Detail = protocol.NewOptional(decl.Type.String())
 		item.CommitCharacters = []string{"."}
 
 	case *ast.Func:
 		item.Kind = protocol.CompletionItemKindFunction
-		item.Detail = protocol.NewOptional(decl.String(true))
+		labelDetails = strings.TrimPrefix(signature, "func "+item.Label)
 
-		if c.exprContext {
-			if len(decl.Params) == 0 && !decl.VarArgs {
-				item.InsertText = protocol.NewOptional(item.Label + "()")
-			} else {
-				item.InsertTextFormat = protocol.InsertTextFormatSnippet
-				item.InsertText = protocol.NewOptional(item.Label + "($1)")
+		if text, format := c.functionInsertText(decl); text != "" {
+			item.InsertText = protocol.NewOptional(text)
+
+			if format != 0 {
+				item.InsertTextFormat = format
 			}
 		}
 
@@ -1637,7 +2591,46 @@ func (c *completions) Decl(file *project.File, decl ast.Decl, overrideKind proto
 		item.Kind = overrideKind
 	}
 
+	c.setLabelDetails(&item, labelDetails, module)
 	c.Add(item)
+}
+
+// functionInsertText returns the text inserted when a function or method is
+// completed in an expression position, together with its insert-text format.
+// Generic functions require explicit type arguments in Fireball, so the
+// regular 'name($1)' form would produce invalid code for them.
+func (c *completions) functionInsertText(decl *ast.Func) (string, protocol.InsertTextFormat) {
+	if !c.exprContext {
+		return "", 0
+	}
+
+	label := decl.Name().Token.Text
+	generic := len(decl.TypeParams) > 0
+	noArgs := len(decl.Params) == 0 && !decl.VarArgs
+
+	if generic {
+		if c.s.completionSnippets {
+			if noArgs {
+				return label + ":[$1]()", protocol.InsertTextFormatSnippet
+			}
+
+			return label + ":[$1]($2)", protocol.InsertTextFormatSnippet
+		}
+
+		// Without snippet support, inserting a partial type-argument list is
+		// worse than leaving the name for the user to complete.
+		return label, protocol.InsertTextFormatPlainText
+	}
+
+	if noArgs {
+		return label + "()", protocol.InsertTextFormatPlainText
+	}
+
+	if c.s.completionSnippets {
+		return label + "($1)", protocol.InsertTextFormatSnippet
+	}
+
+	return label + "()", protocol.InsertTextFormatPlainText
 }
 
 func completionTags(node ast.Node) []protocol.CompletionItemTag {

@@ -5,8 +5,8 @@ import (
 	"fireball/ast"
 	"fireball/core"
 	"fireball/project"
+	"fireball/symbols"
 	"fireball/types"
-	"strings"
 
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
@@ -42,14 +42,18 @@ func (s *Server) DocumentSymbol(_ context.Context, params *protocol.DocumentSymb
 	defer locker.Unlock()
 
 	// Get symbols
-	symbols := documentSymbolConsumer{}
-	getSymbols(&symbols, []*project.File{file})
+	_, root := s.workspaceAndRoot(file)
 
-	return protocol.DocumentSymbolSlice(symbols.symbols), nil
+	consumer := documentSymbolConsumer{}
+	s.getSymbols(&consumer, []*project.File{file}, func(*project.File) symbols.Scope {
+		return root
+	})
+
+	return protocol.DocumentSymbolSlice(consumer.symbols), nil
 }
 
 func (s *Server) Symbols(_ context.Context, _ *protocol.WorkspaceSymbolParams) (result protocol.WorkspaceSymbolResult, err error) {
-	symbols := workspaceSymbolConsumer{}
+	consumer := workspaceSymbolConsumer{}
 
 	for _, workspace := range s.getWorkspaces() {
 		workspace.mutex.RLock()
@@ -60,18 +64,22 @@ func (s *Server) Symbols(_ context.Context, _ *protocol.WorkspaceSymbolParams) (
 			files = append(files, proj.Files...)
 		}
 
-		getSymbols(&symbols, files)
+		s.getSymbols(&consumer, files, func(file *project.File) symbols.Scope {
+			return file.Proj.GetRootScope(workspace.depMap)
+		})
 
 		workspace.mutex.RUnlock()
 	}
 
-	return protocol.SymbolInformationSlice(symbols.symbols), nil
+	return protocol.SymbolInformationSlice(consumer.symbols), nil
 }
 
-func getSymbols(symbols symbolConsumer, files []*project.File) {
+func (s *Server) getSymbols(consumer symbolConsumer, files []*project.File, rootFor func(*project.File) symbols.Scope) {
 	decls := make(map[types.Type]int)
 
 	for _, file := range files {
+		detailFor := s.symbolDetailFor(consumer, file, rootFor(file))
+
 		for _, decl := range file.Ast.Decls {
 			switch decl := decl.(type) {
 			case *ast.Struct:
@@ -80,20 +88,21 @@ func getSymbols(symbols symbolConsumer, files []*project.File) {
 					continue
 				}
 
-				id := symbols.add(symbol{
+				id := consumer.add(symbol{
 					file:           file,
 					kind:           protocol.SymbolKindStruct,
 					name:           getText(decl.Name_),
+					detail:         detailFor(decl),
 					range_:         getRange(decl),
 					selectionRange: getRange(decl.Name_),
 				})
 
 				for _, field := range decl.Fields {
-					symbols.addChild(id, symbol{
+					consumer.addChild(id, symbol{
 						file:           file,
 						kind:           protocol.SymbolKindField,
 						name:           getText(field.Name),
-						detail:         getTypeString(field.Type),
+						detail:         detailFor(field),
 						range_:         getRange(field),
 						selectionRange: getRange(field.Name),
 					})
@@ -107,23 +116,21 @@ func getSymbols(symbols symbolConsumer, files []*project.File) {
 					continue
 				}
 
-				t := typ.(*types.Enum)
-
-				id := symbols.add(symbol{
+				id := consumer.add(symbol{
 					file:           file,
 					kind:           protocol.SymbolKindEnum,
 					name:           getText(decl.Name_),
-					detail:         typ.String(),
+					detail:         detailFor(decl),
 					range_:         getRange(decl),
 					selectionRange: getRange(decl.Name_),
 				})
 
-				for i, c := range decl.Cases {
-					symbols.addChild(id, symbol{
+				for _, c := range decl.Cases {
+					consumer.addChild(id, symbol{
 						file:           file,
 						kind:           protocol.SymbolKindEnumMember,
 						name:           c.Name.Token.Text,
-						detail:         t.Cases[i].Value.String(),
+						detail:         detailFor(c),
 						range_:         getRange(c),
 						selectionRange: getRange(c.Name),
 					})
@@ -137,38 +144,21 @@ func getSymbols(symbols symbolConsumer, files []*project.File) {
 					continue
 				}
 
-				id := symbols.add(symbol{
+				id := consumer.add(symbol{
 					file:           file,
 					kind:           protocol.SymbolKindEnum,
 					name:           getText(decl.Name_),
+					detail:         detailFor(decl),
 					range_:         getRange(decl),
 					selectionRange: getRange(decl.Name_),
 				})
 
 				for _, cas := range decl.Cases {
-					var sb strings.Builder
-
-					if len(cas.Fields) > 0 {
-						sb.WriteString("{ ")
-
-						for i, field := range cas.Fields {
-							if i > 0 {
-								sb.WriteString(", ")
-							}
-
-							sb.WriteString(field.Name.Token.Text)
-							sb.WriteString(": ")
-							sb.WriteString(getTypeString(field.Type))
-						}
-
-						sb.WriteString(" }")
-					}
-
-					symbols.addChild(id, symbol{
+					consumer.addChild(id, symbol{
 						file:           file,
 						kind:           protocol.SymbolKindEnumMember,
 						name:           getText(cas.Name),
-						detail:         sb.String(),
+						detail:         detailFor(cas),
 						range_:         getRange(cas),
 						selectionRange: getRange(cas.Name),
 					})
@@ -182,56 +172,59 @@ func getSymbols(symbols symbolConsumer, files []*project.File) {
 					continue
 				}
 
-				id := symbols.add(symbol{
+				id := consumer.add(symbol{
 					file:           file,
 					kind:           protocol.SymbolKindInterface,
 					name:           getText(decl.Name_),
+					detail:         detailFor(decl),
 					range_:         getRange(decl),
 					selectionRange: getRange(decl.Name_),
 				})
 
 				for _, assocType := range decl.AssociatedTypes {
-					symbols.addChild(id, symbol{
+					consumer.addChild(id, symbol{
 						file:           file,
 						kind:           protocol.SymbolKindTypeParameter,
 						name:           getText(assocType.Name),
+						detail:         detailFor(assocType),
 						range_:         getRange(assocType),
 						selectionRange: getRange(assocType.Name),
 					})
 				}
 
 				for _, assocConst := range decl.AssociatedConsts {
-					symbols.addChild(id, symbol{
+					consumer.addChild(id, symbol{
 						file:           file,
 						kind:           protocol.SymbolKindConstant,
 						name:           getText(assocConst.Name),
-						detail:         getTypeString(assocConst.Type),
+						detail:         detailFor(assocConst),
 						range_:         getRange(assocConst),
 						selectionRange: getRange(assocConst.Name),
 					})
 				}
 
 				for _, method := range decl.Methods {
-					addFuncSymbol(symbols, file, method, id)
+					addFuncSymbol(consumer, file, method, id, detailFor(method))
 				}
 
 				decls[typ] = id
 
 			case *ast.TypeAlias:
-				id := symbols.add(symbol{
+				id := consumer.add(symbol{
 					file:           file,
 					kind:           protocol.SymbolKindClass,
 					name:           getText(decl.Name_),
-					detail:         getTypeString(decl.Type),
+					detail:         detailFor(decl),
 					range_:         getRange(decl),
 					selectionRange: getRange(decl.Name_),
 				})
 
 				for _, param := range decl.TypeParams {
-					symbols.addChild(id, symbol{
+					consumer.addChild(id, symbol{
 						file:           file,
 						kind:           protocol.SymbolKindTypeParameter,
 						name:           getText(param.Name),
+						detail:         detailFor(param),
 						range_:         getRange(param),
 						selectionRange: getRange(param.Name),
 					})
@@ -241,97 +234,106 @@ func getSymbols(symbols symbolConsumer, files []*project.File) {
 	}
 
 	for _, file := range files {
-		for _, decl := range file.Ast.Decls {
-			switch decl := decl.(type) {
-			case *ast.Const:
-				symbols.add(symbol{
+		s.addRemainingSymbols(consumer, file, rootFor(file), decls)
+	}
+}
+
+func (s *Server) symbolDetailFor(consumer symbolConsumer, file *project.File, root symbols.Scope) func(ast.Node) string {
+	return func(node ast.Node) string {
+		if !consumer.supportsDetail() {
+			return ""
+		}
+
+		return s.signature(file, root, node)
+	}
+}
+
+func (s *Server) addRemainingSymbols(consumer symbolConsumer, file *project.File, root symbols.Scope, decls map[types.Type]int) {
+	detailFor := s.symbolDetailFor(consumer, file, root)
+	for _, decl := range file.Ast.Decls {
+		switch decl := decl.(type) {
+		case *ast.Const:
+			consumer.add(symbol{
+				file:           file,
+				kind:           protocol.SymbolKindConstant,
+				name:           getText(decl.Name()),
+				detail:         detailFor(decl),
+				range_:         getRange(decl),
+				selectionRange: getRange(decl.Name()),
+			})
+
+		case *ast.GlobalVar:
+			consumer.add(symbol{
+				file:           file,
+				kind:           protocol.SymbolKindVariable,
+				name:           getText(decl.Name()),
+				detail:         detailFor(decl),
+				range_:         getRange(decl),
+				selectionRange: getRange(decl.Name()),
+			})
+
+		case *ast.Impl:
+			if core.IsNil(decl.Type) {
+				continue
+			}
+
+			typ, ok := file.Sema.NodeTypes[decl]
+			if !ok {
+				continue
+			}
+
+			if s, ok := typ.(*types.Struct); ok && s.Generic != nil {
+				typ = s.Generic
+			}
+			if u, ok := typ.(*types.Union); ok && u.Generic != nil {
+				typ = u.Generic
+			}
+
+			id, ok := decls[typ]
+
+			if !ok {
+				id = consumer.add(symbol{
+					file: file,
+					kind: protocol.SymbolKindStruct,
+					name: visibleTypeString(file, root, typ),
+				})
+
+				decls[typ] = id
+			}
+
+			for _, assocType := range decl.AssociatedTypes {
+				consumer.addChild(id, symbol{
+					file:           file,
+					kind:           protocol.SymbolKindTypeParameter,
+					name:           getText(assocType.Name),
+					detail:         detailFor(assocType),
+					range_:         getRange(assocType),
+					selectionRange: getRange(assocType.Name),
+				})
+			}
+
+			for _, assocConst := range decl.AssociatedConsts {
+				consumer.addChild(id, symbol{
 					file:           file,
 					kind:           protocol.SymbolKindConstant,
-					name:           getText(decl.Name()),
-					detail:         getTypeString(decl.Type),
-					range_:         getRange(decl),
-					selectionRange: getRange(decl.Name()),
+					name:           getText(assocConst.Name),
+					detail:         detailFor(assocConst),
+					range_:         getRange(assocConst),
+					selectionRange: getRange(assocConst.Name),
 				})
-
-			case *ast.GlobalVar:
-				symbols.add(symbol{
-					file:           file,
-					kind:           protocol.SymbolKindVariable,
-					name:           getText(decl.Name()),
-					detail:         getTypeString(decl.Type),
-					range_:         getRange(decl),
-					selectionRange: getRange(decl.Name()),
-				})
-
-			case *ast.Impl:
-				if core.IsNil(decl.Type) {
-					continue
-				}
-
-				typ, ok := file.Sema.NodeTypes[decl]
-				if !ok {
-					continue
-				}
-
-				if s, ok := typ.(*types.Struct); ok && s.Generic != nil {
-					typ = s.Generic
-				}
-				if u, ok := typ.(*types.Union); ok && u.Generic != nil {
-					typ = u.Generic
-				}
-
-				id, ok := decls[typ]
-
-				if !ok {
-					id = symbols.add(symbol{
-						file: file,
-						kind: protocol.SymbolKindStruct,
-						name: typ.String(),
-					})
-
-					decls[typ] = id
-				}
-
-				for _, assocType := range decl.AssociatedTypes {
-					symbols.addChild(id, symbol{
-						file:           file,
-						kind:           protocol.SymbolKindTypeParameter,
-						name:           getText(assocType.Name),
-						detail:         getTypeString(assocType.Type),
-						range_:         getRange(assocType),
-						selectionRange: getRange(assocType.Name),
-					})
-				}
-
-				for _, assocConst := range decl.AssociatedConsts {
-					symbols.addChild(id, symbol{
-						file:           file,
-						kind:           protocol.SymbolKindConstant,
-						name:           getText(assocConst.Name),
-						detail:         getTypeString(assocConst.Type),
-						range_:         getRange(assocConst),
-						selectionRange: getRange(assocConst.Name),
-					})
-				}
-
-				for _, method := range decl.Methods {
-					addFuncSymbol(symbols, file, method, id)
-				}
-
-			case *ast.Func:
-				addFuncSymbol(symbols, file, decl, -1)
 			}
+
+			for _, method := range decl.Methods {
+				addFuncSymbol(consumer, file, method, id, detailFor(method))
+			}
+
+		case *ast.Func:
+			addFuncSymbol(consumer, file, decl, -1, detailFor(decl))
 		}
 	}
 }
 
-func addFuncSymbol(symbols symbolConsumer, file *project.File, f *ast.Func, parent int) {
-	detail := ""
-
-	if symbols.supportsDetail() {
-		detail = f.String(true)
-	}
-
+func addFuncSymbol(consumer symbolConsumer, file *project.File, f *ast.Func, parent int, detail string) {
 	sym := symbol{
 		file:           file,
 		kind:           protocol.SymbolKindFunction,
@@ -343,23 +345,15 @@ func addFuncSymbol(symbols symbolConsumer, file *project.File, f *ast.Func, pare
 
 	if parent != -1 {
 		sym.kind = protocol.SymbolKindMethod
-		symbols.addChild(parent, sym)
+		consumer.addChild(parent, sym)
 	} else {
-		symbols.add(sym)
+		consumer.add(sym)
 	}
 }
 
 func getText(leaf *ast.Leaf) string {
 	if leaf != nil {
 		return leaf.Token.Text
-	}
-
-	return ""
-}
-
-func getTypeString(type_ ast.Type) string {
-	if !core.IsNil(type_) {
-		return type_.String()
 	}
 
 	return ""

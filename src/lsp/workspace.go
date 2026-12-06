@@ -7,6 +7,7 @@ import (
 	"fireball/core"
 	"fireball/project"
 	"fireball/sema"
+	"fireball/symbols"
 	"fireball/types"
 	"path/filepath"
 	"slices"
@@ -259,6 +260,11 @@ func (s *Server) getWorkspace(file *project.File) *Workspace {
 	}
 
 	panic("lsp.Handler.getWorkspace() - File doesn't belong to any workspace")
+}
+
+func (s *Server) workspaceAndRoot(file *project.File) (*Workspace, symbols.Scope) {
+	workspace := s.getWorkspace(file)
+	return workspace, file.Proj.GetRootScope(workspace.depMap)
 }
 
 func (s *Server) getWorkspaceForProjectConfig(path string) *Workspace {
