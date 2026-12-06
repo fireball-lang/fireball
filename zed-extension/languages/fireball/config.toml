@@ -2,6 +2,8 @@ name = "Fireball"
 grammar = "fireball"
 path_suffixes = ["fb"]
 line_comments = ["// ", "/// "]
+tab_size = 4
+hard_tabs = true
 
 [[brackets]]
 start = "("

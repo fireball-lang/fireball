@@ -6,12 +6,21 @@
   "struct" @context
   name: (identifier) @name) @item
 
+(field
+  name: (identifier) @name) @item
+
 (enum
   "enum" @context
   name: (identifier) @name) @item
 
+(enum_case
+  name: (identifier) @name) @item
+
 (union
   "union" @context
+  name: (identifier) @name) @item
+
+(union_case
   name: (identifier) @name) @item
 
 (interface
@@ -20,13 +29,11 @@
 
 (associated_type
     "type" @context
-    name: (identifier) @name
-    type: (type) @context) @item
+    name: (identifier) @name) @item
 
 (associated_const
     "const" @context
-    name: (identifier) @name
-    value: (expr) @context) @item
+    name: (identifier) @name) @item
 
 (impl
   "impl" @context
