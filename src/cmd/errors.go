@@ -19,6 +19,16 @@ func (e *runtimeError) Unwrap() error {
 	return e.err
 }
 
+// exitCodeError makes the process exit with the given code without printing an error, used for
+// results that were already reported to the user (e.g. failing tests or the exit code of a run program).
+type exitCodeError struct {
+	code int
+}
+
+func (e *exitCodeError) Error() string {
+	return fmt.Sprintf("exit code %d", e.code)
+}
+
 func runE(fn func(cmd *cobra.Command, args []string) error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		if err := fn(cmd, args); err != nil {

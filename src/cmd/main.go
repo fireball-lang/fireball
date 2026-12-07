@@ -44,6 +44,10 @@ func main() {
 	core.EndProfiler()
 
 	if err != nil {
+		if exitErr, ok := errors.AsType[*exitCodeError](err); ok {
+			os.Exit(exitErr.code)
+		}
+
 		if rtErr, ok := errors.AsType[*runtimeError](err); ok {
 			printError(rtErr.err)
 		} else {

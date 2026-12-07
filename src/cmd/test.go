@@ -34,7 +34,7 @@ func getTestCmd() *cobra.Command {
 			}
 
 			if proj == nil {
-				os.Exit(1)
+				return &exitCodeError{code: 1}
 			}
 
 			// Get tests
@@ -70,13 +70,18 @@ func getTestCmd() *cobra.Command {
 				return err
 			}
 
-			if tw.index != len(testFuncs) {
+			if tw.index != len(testFuncs) || tw.panic {
 				fmt.Println()
 
 				_, _ = color.New(color.FgRed, color.Bold, color.Underline).Print("CRASHED")
-				_, _ = color.New(color.FgWhite, color.Bold).Println("", testFuncs[tw.index].GetTestName())
 
-				return nil
+				if tw.index < len(testFuncs) {
+					_, _ = color.New(color.FgWhite, color.Bold).Println("", testFuncs[tw.index].GetTestName())
+				} else {
+					fmt.Println()
+				}
+
+				return &exitCodeError{code: 1}
 			}
 
 			// Print info
@@ -96,7 +101,7 @@ func getTestCmd() *cobra.Command {
 			color.White("  took %s", duration)
 
 			if tw.successful != len(testFuncs) {
-				os.Exit(1)
+				return &exitCodeError{code: 1}
 			}
 
 			return nil
@@ -116,8 +121,10 @@ type testWriter struct {
 }
 
 func (w *testWriter) Write(p []byte) (n int, err error) {
+	// Each test reports its result as a '0' or '1' byte, any other byte is forwarded to stderr and
+	// marks the run as crashed since it means the test executable printed something unexpected.
 	for _, b := range p {
-		if w.panic || (b != '0' && b != '1') {
+		if w.panic || w.index >= len(w.testFuncs) || (b != '0' && b != '1') {
 			w.panic = true
 			_, _ = os.Stderr.Write([]byte{b})
 

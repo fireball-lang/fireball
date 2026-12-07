@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fireball/cfg"
 	"fireball/core"
 	"fireball/project"
@@ -28,7 +29,7 @@ func getRunCmd() *cobra.Command {
 			}
 
 			if proj == nil {
-				os.Exit(1)
+				return &exitCodeError{code: 1}
 			}
 
 			if proj.Config.Kind != project.Executable {
@@ -36,12 +37,7 @@ func getRunCmd() *cobra.Command {
 			}
 
 			// Build
-			entrypointProvider := normalEntrypointProvider
-			if proj.Config.Kind != project.Executable {
-				entrypointProvider = nil
-			}
-
-			exePath, err := buildProject(proj, ctx, projMap, profileName, start, entrypointProvider)
+			exePath, err := buildProject(proj, ctx, projMap, profileName, start, normalEntrypointProvider)
 			fmt.Println()
 
 			if err != nil {
@@ -68,10 +64,19 @@ func runProgram(path string) error {
 	exeCmd.Stderr = os.Stderr
 
 	err := exeCmd.Run()
-
-	if exeCmd.ProcessState.ExitCode() != 0 {
+	if err == nil {
 		return nil
 	}
 
-	return err
+	if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+		return fmt.Errorf("failed to run executable: %w", err)
+	}
+
+	code := exeCmd.ProcessState.ExitCode()
+	if code < 0 {
+		// Killed by a signal
+		code = 1
+	}
+
+	return &exitCodeError{code: code}
 }
