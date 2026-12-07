@@ -43,6 +43,8 @@ type Codegen struct {
 	FileRef ir.MetaRef
 	UnitRef ir.MetaRef
 
+	fileRefs map[string]ir.MetaRef
+
 	fun           *ir.Function
 	funcTyp       *types.Func // type of the function currently being generated
 	substitutions []types.Substitution
@@ -79,6 +81,8 @@ func New(ctx *sema.Context, module *ir.Module, file *ast.File, arch abi.Arch, ca
 
 		Types:   &TypeCache{Arch: arch, Module: module, ShallowMeta: false},
 		Emitter: ir.Emitter{Module: module},
+
+		fileRefs: make(map[string]ir.MetaRef),
 	}
 
 	// Setup meta
@@ -86,6 +90,8 @@ func New(ctx *sema.Context, module *ir.Module, file *ast.File, arch abi.Arch, ca
 	c.FileRef = c.Module.AddMeta(&ir.FileMeta{
 		Path: module.Path,
 	})
+
+	c.fileRefs[module.Path] = c.FileRef
 	c.Emitter.PushScope(c.FileRef)
 
 	c.Types.FileRef = c.FileRef

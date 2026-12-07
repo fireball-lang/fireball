@@ -14,13 +14,15 @@ import (
 func (c *Codegen) BeginFunc(f *ast.Func, typ *types.Func, fun *ir.Function) {
 	// Meta
 
+	fileRef := c.fileRefFor(f)
+
 	ref := c.Module.AddMeta(&ir.SubprogramMeta{
 		Name:     f.Name().Token.Text,
 		LinkName: fun.Name,
 		Type:     c.Module.GetMeta(c.Types.GetMeta(typ)).(*ir.DerivedTypeMeta).Base,
-		Scope:    c.Emitter.PeekScope(),
+		Scope:    fileRef,
 		Unit:     c.UnitRef,
-		File:     c.FileRef,
+		File:     fileRef,
 		Line:     f.Range().Start.Line,
 	})
 
@@ -149,12 +151,14 @@ func (c *Codegen) CreateGlobalVar(g *ast.GlobalVar, typ types.Type, declare bool
 	} else {
 		gVar.Initializer = &ir.ZeroInitializer{Typ: t}
 
+		fileRef := c.fileRefFor(g)
+
 		ref := c.Module.AddMeta(&ir.GlobalVariableMeta{
 			Name:     g.Name().Token.Text,
 			LinkName: name,
 			Type:     c.Types.GetMeta(typ),
-			Scope:    c.Emitter.PeekScope(),
-			File:     c.FileRef,
+			Scope:    fileRef,
+			File:     fileRef,
 			Line:     g.Range().Start.Line,
 		})
 

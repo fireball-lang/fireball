@@ -12,7 +12,7 @@ func (c *Codegen) emitDbgDeclare(name string, typ types.Type, ptr ir.Value, arg 
 		Type:  c.Types.GetMeta(typ),
 		Arg:   arg,
 		Scope: c.Emitter.PeekScope(),
-		File:  c.FileRef,
+		File:  c.fileRefFor(node),
 		Line:  node.Range().Start.Line,
 	})
 
@@ -26,10 +26,26 @@ func (c *Codegen) emitDbgDeclare(name string, typ types.Type, ptr ir.Value, arg 
 func (c *Codegen) emitMetaScope(node ast.Node) ir.MetaRef {
 	return c.Module.AddMeta(&ir.LexicalBlockMeta{
 		Scope:  c.Emitter.PeekScope(),
-		File:   c.FileRef,
+		File:   c.fileRefFor(node),
 		Line:   node.Range().Start.Line,
 		Column: node.Range().Start.Column,
 	})
+}
+
+func (c *Codegen) fileRefFor(node ast.Node) ir.MetaRef {
+	file := ast.GetFile(node)
+	if file == nil || file.Path == "" {
+		return c.FileRef
+	}
+
+	if ref, ok := c.fileRefs[file.Path]; ok {
+		return ref
+	}
+
+	ref := c.Module.AddMeta(&ir.FileMeta{Path: file.Path})
+	c.fileRefs[file.Path] = ref
+
+	return ref
 }
 
 func AddModuleMetaFlags(m *ir.Module, lto bool) {
