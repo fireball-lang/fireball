@@ -80,6 +80,24 @@ impl StringView {
 		return view;
 	}
 
+	/// Splits the string view by `delimiter`.
+    ///
+    /// Empty parts are preserved:
+    /// `"a,,b,".split(",")` yields "a", "", "b", "".
+    ///
+    /// The delimiter must not be empty.
+    pub func split(self, delimiter: StringView) StringSplitIter {
+        if (delimiter.size == 0) {
+            panic("delimiter cannot be empty");
+        }
+
+        return StringSplitIter {
+            rest:      *self,
+            delimiter: delimiter,
+            done:      false,
+        };
+    }
+
 	/// Returns an iterator that produces raw bytes of the string view.
 	pub func iter(self) SliceIter[u8] {
 		return SliceIter:[u8]::new(Slice:[u8] { ptr: self.ptr, size: self.size });
@@ -129,5 +147,34 @@ impl StringView : Index[u32] {
 impl StringView : ImplicitAs[Slice[u8]] {
 	pub func implicit_as(self) Slice[u8] {
 		return Slice:[u8] { ptr: self.ptr, size: self.size };
+	}
+}
+
+// Split iterator
+
+/// Iterator over the parts of a StringView split by a delimiter.
+pub struct StringSplitIter {
+	rest:      StringView,
+	delimiter: StringView,
+	done:      bool,
+}
+
+impl StringSplitIter : Iterator[StringView] {
+	pub func next(mut self) ?StringView {
+		if (self.done) return Option:[StringView]::none();
+
+		var index = self.rest.index_of(self.delimiter);
+		if (index < 0) {
+			self.done = true;
+			return self.rest;
+		}
+
+		var part = self.rest.slice(0u, index as u32);
+		self.rest = self.rest.slice(
+			(index as u32) + self.delimiter.size,
+			self.rest.size,
+		);
+
+		return part;
 	}
 }

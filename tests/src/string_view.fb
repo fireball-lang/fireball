@@ -104,3 +104,66 @@ func ordBothEmpty() bool {
 func ordEmptyIsLess() bool {
 	return "".ord("a") == Ordering::Less;
 }
+
+// ── Split ──────────────────────────────────────────────────────────
+
+#[test("StringView.split - basic")]
+func splitBasic() bool {
+	var it = "a,b,c".split(",");
+
+	return it.next().unwrap().eq("a")
+		&& it.next().unwrap().eq("b")
+		&& it.next().unwrap().eq("c")
+		&& it.next().is_none();
+}
+
+#[test("StringView.split - multi-byte delimiter")]
+func splitMultiByte() bool {
+	var it = "a::b::c".split("::");
+
+	return it.next().unwrap().eq("a")
+		&& it.next().unwrap().eq("b")
+		&& it.next().unwrap().eq("c")
+		&& it.next().is_none();
+}
+
+#[test("StringView.split - preserves empty parts")]
+func splitEmptyParts() bool {
+	var it = ",a,,b,".split(",");
+
+	return it.next().unwrap().size == 0
+		&& it.next().unwrap().eq("a")
+		&& it.next().unwrap().size == 0
+		&& it.next().unwrap().eq("b")
+		&& it.next().unwrap().size == 0
+		&& it.next().is_none();
+}
+
+#[test("StringView.split - no delimiter")]
+func splitNoDelimiter() bool {
+	var it = "abc".split(",");
+
+	return it.next().unwrap().eq("abc")
+		&& it.next().is_none();
+}
+
+#[test("StringView.split - empty input")]
+func splitEmptyInput() bool {
+	var it = "".split(",");
+
+	return it.next().unwrap().size == 0
+		&& it.next().is_none();
+}
+
+#[test("StringView.split - for-each")]
+func splitForEach() bool {
+	var count = 0;
+	var total = 0u;
+
+	for (var part in "ab,cd,e".split(",")) {
+		count += 1;
+		total += part.size;
+	}
+
+	return count == 3 && total == 5;
+}
