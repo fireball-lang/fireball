@@ -24,6 +24,8 @@ impl StringView {
 	}
 
 	pub func trim(self) StringView {
+		if (self.size == 0) return *self;
+
 		var start = 0u;
 		var end = self.size;
 
