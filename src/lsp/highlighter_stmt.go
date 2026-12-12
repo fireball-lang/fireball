@@ -93,6 +93,14 @@ func (hi *highlighter) VisitFor(f *ast.For) int {
 	return 0
 }
 
+func (hi *highlighter) VisitForEach(f *ast.ForEach) int {
+	hi.VisitStmt(f.Binding)
+	hi.VisitExpr(f.Expr)
+	hi.VisitStmt(f.Body)
+
+	return 0
+}
+
 func (hi *highlighter) VisitReturn(r *ast.Return) int {
 	hi.VisitExpr(r.Value)
 

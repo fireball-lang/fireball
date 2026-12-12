@@ -51,6 +51,7 @@ const (
 	Match
 	While
 	For
+	In
 
 	Return
 	Break

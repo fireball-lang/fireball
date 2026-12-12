@@ -109,6 +109,29 @@ func (f *flowAnalyzer) VisitFor(loop *ast.For) Exits {
 	return flowSequence(initializer, flowLoop(condition, value, known, body, increment))
 }
 
+func (f *flowAnalyzer) VisitForEach(loop *ast.ForEach) Exits {
+	expr := f.Expr(loop.Expr)
+	body := f.Stmt(loop.Body)
+
+	// Non-empty fixed array: body runs at least once.
+	if typ, ok := f.sema.ExprInfos[loop.Expr].Type.(*types.Array); ok && typ.Size > 0 {
+		exits := body & ExitReturn
+
+		// Completing an iteration, continuing, or breaking all eventually
+		// reach the code after the loop.
+		if body&(ExitFallthrough|ExitBreak|ExitContinue) != 0 {
+			exits |= ExitFallthrough
+		}
+
+		return flowSequence(expr, exits)
+	}
+
+	// Iterator / empty array: may execute zero times.
+	loopExits := ExitFallthrough | (body & ExitReturn)
+
+	return flowSequence(expr, loopExits)
+}
+
 func (f *flowAnalyzer) VisitReturn(r *ast.Return) Exits {
 	return flowSequence(f.Expr(r.Value), ExitReturn)
 }

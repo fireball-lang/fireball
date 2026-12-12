@@ -529,6 +529,156 @@ func (c *Codegen) VisitFor(f *ast.For) int {
 	return 0
 }
 
+func (c *Codegen) VisitForEach(f *ast.ForEach) int {
+	iterType := c.ExprType(f.Expr)
+
+	var emitNext func() (ir.Value, func() ir.Value, types.Type)
+	var emitAdvance func()
+
+	if arr, ok := iterType.(*types.Array); ok {
+		// Array
+		arrayPtr := c.ResolveReceiver(f.Expr)
+
+		index := c.Alloca(ir.I64, "foreach.index")
+		zero := &ir.Integer{Typ: ir.I64, Value: core.Unsigned(false, 0)}
+		one := &ir.Integer{Typ: ir.I64, Value: core.Unsigned(false, 1)}
+		size := &ir.Integer{Typ: ir.I64, Value: core.Unsigned(false, uint64(arr.Size))}
+
+		c.Emitter.Store(zero, index)
+
+		emitNext = func() (ir.Value, func() ir.Value, types.Type) {
+			i := c.Emitter.Load(ir.I64, index)
+			has := c.Emitter.ICmp(ir.Lt, false, i, size)
+
+			return has, func() ir.Value {
+				ptr := c.Emitter.GetElementPtrDyn(
+					c.Types.Get(arr),
+					arrayPtr,
+					zero,
+					i,
+				)
+
+				return c.Emitter.Load(c.Types.Get(arr.Element), ptr)
+			}, arr.Element
+		}
+
+		emitAdvance = func() {
+			i := c.Emitter.Load(ir.I64, index)
+			c.Emitter.Store(c.Emitter.Add(i, one), index)
+		}
+	} else {
+		// Iterator
+		var callee ir.Value
+		var sig *ir.Signature
+		var nextType *types.Func
+		var receiver ir.Value
+
+		if iface, ok := iterType.(*types.Interface); ok {
+			// Iterator has exactly one method: next()
+			nextType = iface.InstanceMethods[0].Type
+			callee, receiver = c.LookupInterfaceMethod(iface, c.Load(f.Expr), "next", f.Expr)
+			sig = c.BuildCallSignature(nextType, true)
+		} else {
+			callee, sig, nextType = c.ResolveInterfaceMethod(iterType, "next", false)
+			receiver = c.ResolveReceiver(f.Expr)
+		}
+
+		emitNext = func() (ir.Value, func() ir.Value, types.Type) {
+			option := c.EmitCall(callee, sig, nextType, receiver, nil, nil, nextType.Returns)
+			optionType := c.ResolveType(nextType.Returns)
+
+			layout := c.Types.Get(optionType).(ir.StructLikeType)
+			_, hasIndex := layout.Field("has_value")
+			if hasIndex < 0 {
+				panic("codegen.VisitForEach() - invalid 'core::Option' layout")
+			}
+
+			itemType := optionType.(*types.Struct).Substitutions[0].Type
+			has := c.Emitter.ExtractValue(option, uint32(hasIndex))
+
+			return has, func() ir.Value {
+				return c.Emitter.ExtractValue(option, uint32(1-hasIndex))
+			}, itemType
+		}
+	}
+
+	c.emitForEachLoop(f, emitNext, emitAdvance)
+	return 0
+}
+
+func (c *Codegen) emitForEachLoop(f *ast.ForEach, emitNext func() (ir.Value, func() ir.Value, types.Type), emitAdvance func()) {
+	bNext := c.fun.NewBlock("foreach.next")
+	bBody := c.fun.NewBlock("foreach.body")
+
+	continueBlock := bNext
+	var bAdvance *ir.Block
+
+	if emitAdvance != nil {
+		bAdvance = c.fun.NewBlock("foreach.advance")
+		continueBlock = bAdvance
+	}
+
+	bExit := c.fun.NewBlock("foreach.exit")
+
+	c.Emitter.PushScope(c.emitMetaScope(f))
+	c.scope.Push()
+
+	defer func() {
+		c.scope.Pop()
+		c.Emitter.PopScope()
+	}()
+
+	bindingType := c.NodeType(f.Binding)
+
+	bindingPtr := c.Alloca(c.Types.Get(bindingType), "foreach.var."+f.Binding.Name.Token.Text)
+	c.emitDbgDeclare(f.Binding.Name.Token.Text, bindingType, bindingPtr, 0, f.Binding.Name)
+
+	c.scope.Add(f.Binding.Name.Token.Text, bindingPtr)
+
+	prevBreak := c.bLoopBreak
+	prevContinue := c.bLoopContinue
+
+	c.bLoopBreak = bExit
+	c.bLoopContinue = continueBlock
+
+	defer func() {
+		c.bLoopBreak = prevBreak
+		c.bLoopContinue = prevContinue
+	}()
+
+	c.Emitter.Br(bNext)
+
+	// Next
+	c.Emitter.Begin(bNext)
+
+	has, load, itemType := emitNext()
+	c.Emitter.BrCond(has, bBody, bExit)
+
+	// Body
+	c.Emitter.Begin(bBody)
+	c.Emitter.SetDebugLocation(f.Binding.Name.Range().Start)
+
+	item := c.ImplicitCast(load(), sema.ExprInfo{Type: itemType}, bindingType, f.Binding.Name)
+	c.Emitter.Store(item, bindingPtr)
+
+	c.GenerateStmt(f.Body)
+	c.Emitter.Br(continueBlock)
+
+	// Advance
+	if bAdvance != nil {
+		c.Emitter.Begin(bAdvance)
+		emitAdvance()
+		c.Emitter.Br(bNext)
+	}
+
+	// Exit
+	c.Emitter.Begin(bExit)
+
+	if !c.CanFallthrough(f) {
+		c.Emitter.Unreachable()
+	}
+}
+
 func (c *Codegen) VisitReturn(r *ast.Return) int {
 	var value ir.Value
 

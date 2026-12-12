@@ -214,6 +214,120 @@ func (a *analyzer) VisitFor(f *ast.For) int {
 	return 0
 }
 
+func (a *analyzer) VisitForEach(f *ast.ForEach) int {
+	a.locals.Push()
+
+	// Expr
+	expr := a.AnalyzeExpr(f.Expr)
+	item := types.Type(types.Invalid)
+
+	if !expr.Invalid() {
+		ok := false
+		isArray := false
+
+		switch typ := expr.Type.(type) {
+		case *types.Array:
+			ok = true
+			isArray = true
+			item = typ.Element
+
+		case *types.Interface:
+			if typ.Name == "core::Iterator" && len(typ.Substitutions) == 1 {
+				if !typ.Mutable {
+					a.Error(f.Expr, "cannot iterate an immutable interface, use 'mut %s'", typ)
+				}
+
+				ok = true
+				item = typ.Substitutions[0].Type
+			}
+
+		case *types.Param:
+			for _, i := range typ.Constraints {
+				if i.Name == "core::Iterator" && len(i.Substitutions) == 1 {
+					if !i.Mutable {
+						a.Error(f.Expr, "cannot iterate type parameter '%s' with an immutable iterator constraint, use 'mut %s'", typ.Name, i)
+					}
+
+					ok = true
+					item = i.Substitutions[0].Type
+
+					break
+				}
+			}
+
+		default:
+			for _, i := range a.ctx.TypeEnv.GetConformances(typ) {
+				if i.Name == "core::Iterator" && len(i.Substitutions) == 1 {
+					switch t := typ.(type) {
+					case *types.Reference:
+						if !t.Mutable {
+							a.Error(f.Expr, "cannot iterate through an immutable reference")
+						}
+
+					case *types.Pointer:
+						if !t.Mutable {
+							a.Error(f.Expr, "cannot iterate through an immutable pointer")
+						}
+					}
+
+					ok = true
+					item = i.Substitutions[0].Type
+
+					break
+				}
+			}
+		}
+
+		if ok && !isArray && expr.Address && !expr.Mutable {
+			a.Error(f.Expr, "cannot iterate an immutable value")
+		} else if !ok {
+			a.Error(f.Expr, "for-each loop requires either an array or a type that implements 'Iterator', not '%s'", expr.Type)
+		}
+	}
+
+	// Binding
+	typ := item
+
+	if f.Binding.Type != nil {
+		typ = a.ResolveAndAnalyzeType(f.Binding.Type)
+
+		if types.IsNonValue(typ) {
+			a.Error(f.Binding.Name, "'%s' is not allowed as a loop variable", typ)
+			typ = types.Invalid
+		}
+
+		if !expr.Invalid() {
+			info := ExprInfo{Type: item}
+			a.ExpectType(typ, info, f.Binding.Type)
+		}
+	}
+
+	a.sema.NodeTypes[f.Binding] = typ
+
+	symbol := symbols.Symbol{
+		Kind:   symbols.Var,
+		Public: true,
+		Name:   f.Binding.Name.Token.Text,
+		Node:   f.Binding,
+		Type:   typ,
+	}
+
+	if !a.locals.Add(symbol) {
+		a.Error(f.Binding.Name, "variable '%s' already exists in the current scope", symbol.Name)
+	}
+
+	a.varAccessed[f.Binding] = false
+
+	// Body
+	a.loop++
+	a.AnalyzeStmt(f.Body)
+	a.loop--
+
+	a.locals.Pop()
+
+	return 0
+}
+
 func (a *analyzer) VisitReturn(r *ast.Return) int {
 	if core.IsNil(r.Value) {
 		switch {

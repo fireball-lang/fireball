@@ -103,12 +103,33 @@ func (p *parser) parseExpression() (e *ast.Expression, recoverId int) {
 }
 
 func (p *parser) parseVar() (v *ast.Var, recoverId int) {
-	v = &ast.Var{}
-	v.Range_.Start = p.current.Range.Start
-	v.Name = emptyLeaf
+	v, recoverId = p.parseVarPrefix()
 	defer func() {
 		v.Range_.End = p.previous.Range.End
 	}()
+
+	if recoverId >= 0 {
+		return
+	}
+
+	// '=' Initializer
+	if p.current.Kind != lexer.Semicolon {
+		if recoverId = p.expect(lexer.Equal, "expected '=' before variable initializer"); recoverId >= 0 {
+			return
+		}
+
+		if v.Initializer, recoverId = p.parseExpr(); recoverId >= 0 {
+			return
+		}
+	}
+
+	return
+}
+
+func (p *parser) parseVarPrefix() (v *ast.Var, recoverId int) {
+	v = &ast.Var{}
+	v.Range_.Start = p.current.Range.Start
+	v.Name = emptyLeaf
 
 	recoverId = -1
 
@@ -123,11 +144,10 @@ func (p *parser) parseVar() (v *ast.Var, recoverId int) {
 	}
 
 	// (':' Type)?
-	myRecoverId := p.pushRecoverPoint(lexer.Equal)
+	myRecoverId := p.pushRecoverPoint(lexer.Equal, lexer.In)
 
 	if p.current.Kind == lexer.Colon {
 		p.advance()
-
 		v.Type, recoverId = p.parseType(false)
 	}
 
@@ -141,17 +161,7 @@ func (p *parser) parseVar() (v *ast.Var, recoverId int) {
 		}
 	}
 
-	// '=' Initializer
-	if p.current.Kind != lexer.Semicolon {
-		if recoverId = p.expect(lexer.Equal, "expected '=' before variable initializer"); recoverId >= 0 {
-			return
-		}
-
-		if v.Initializer, recoverId = p.parseExpr(); recoverId >= 0 {
-			return
-		}
-	}
-
+	v.Range_.End = p.previous.Range.End
 	return
 }
 
@@ -329,16 +339,8 @@ func (p *parser) parseWhile() (w *ast.While, recoverId int) {
 	return
 }
 
-func (p *parser) parseFor() (f *ast.For, recoverId int) {
-	f = &ast.For{}
-	f.Range_.Start = p.current.Range.Start
-	defer func() {
-		f.Range_.End = p.previous.Range.End
-
-		if core.IsNil(f.Body) {
-			f.Body = p.badStmt()
-		}
-	}()
+func (p *parser) parseFor() (stmt ast.Stmt, recoverId int) {
+	start := p.current.Range.Start
 
 	recoverId = -1
 
@@ -350,20 +352,80 @@ func (p *parser) parseFor() (f *ast.For, recoverId int) {
 	// '(' Clauses ')'
 	var clauses forClauses
 	clauses, recoverId = parseParenWrapped(p, p.parseForClauses)
-
-	f.Initializer = clauses.initializer
-	f.Condition = clauses.condition
-	f.Increment = clauses.increment
-
 	if recoverId >= 0 {
+		if clauses.binding == nil {
+			f := &ast.For{
+				Initializer: clauses.initializer,
+				Condition:   clauses.condition,
+				Increment:   clauses.increment,
+				Body:        p.badStmt(),
+			}
+
+			f.Range_.Start = start
+			f.Range_.End = p.previous.Range.End
+
+			stmt = f
+			return
+		}
+
+		f := &ast.ForEach{
+			Binding: clauses.binding,
+			Expr:    clauses.expr,
+			Body:    p.badStmt(),
+		}
+
+		f.Range_.Start = start
+		f.Range_.End = p.previous.Range.End
+
+		stmt = f
 		return
 	}
 
-	// Body
+	// For
+	if clauses.binding == nil {
+		f := &ast.For{
+			Initializer: clauses.initializer,
+			Condition:   clauses.condition,
+			Increment:   clauses.increment,
+		}
+
+		f.Range_.Start = start
+		defer func() {
+			f.Range_.End = p.previous.Range.End
+
+			if core.IsNil(f.Body) {
+				f.Body = p.badStmt()
+			}
+		}()
+
+		if f.Body, recoverId = p.parseStmt(); recoverId >= 0 {
+			return
+		}
+
+		stmt = f
+		return
+	}
+
+	// For-Each
+	f := &ast.ForEach{
+		Binding: clauses.binding,
+		Expr:    clauses.expr,
+	}
+
+	f.Range_.Start = start
+	defer func() {
+		f.Range_.End = p.previous.Range.End
+
+		if core.IsNil(f.Body) {
+			f.Body = p.badStmt()
+		}
+	}()
+
 	if f.Body, recoverId = p.parseStmt(); recoverId >= 0 {
 		return
 	}
 
+	stmt = f
 	return
 }
 
@@ -371,18 +433,76 @@ type forClauses struct {
 	initializer ast.Stmt
 	condition   ast.Expr
 	increment   ast.Expr
+
+	binding *ast.Var
+	expr    ast.Expr
 }
 
 func (p *parser) parseForClauses() (c forClauses, recoverId int) {
 	recoverId = -1
 
-	// Initializer? ';'
-	if p.current.Kind != lexer.Semicolon {
-		if c.initializer, recoverId = p.parseStmt(); recoverId >= 0 {
+	if p.current.Kind == lexer.Var {
+		// 'var'
+		var v *ast.Var
+		v, recoverId = p.parseVarPrefix()
+		if recoverId >= 0 {
+			c.initializer = v
+			v.Range_.End = p.previous.Range.End
 			return
 		}
-	} else if recoverId = p.expect(lexer.Semicolon, "expected ';' after initializer"); recoverId >= 0 {
-		return
+
+		// 'in'?
+		if p.current.Kind == lexer.In {
+			c.binding = v
+			v.Range_.End = p.previous.Range.End
+			defer func() {
+				if core.IsNil(c.expr) {
+					c.expr = p.badExpr()
+				}
+			}()
+
+			// 'in'
+			if recoverId = p.expect(lexer.In, "expected 'in'"); recoverId >= 0 {
+				return
+			}
+
+			// Expr
+			if c.expr, recoverId = p.parseExpr(); recoverId >= 0 {
+				return
+			}
+
+			return
+		}
+
+		c.initializer = v
+
+		// '=' Initializer
+		if p.current.Kind != lexer.Semicolon {
+			if recoverId = p.expect(lexer.Equal, "expected '=' before variable initializer"); recoverId >= 0 {
+				return
+			}
+
+			if v.Initializer, recoverId = p.parseExpr(); recoverId >= 0 {
+				v.Range_.End = p.previous.Range.End
+				return
+			}
+		}
+
+		v.Range_.End = p.previous.Range.End
+
+		// ';'
+		if recoverId = p.expect(lexer.Semicolon, "expected ';' after initializer"); recoverId >= 0 {
+			return
+		}
+	} else {
+		// Initializer? ';'
+		if p.current.Kind != lexer.Semicolon {
+			if c.initializer, recoverId = p.parseStmt(); recoverId >= 0 {
+				return
+			}
+		} else if recoverId = p.expect(lexer.Semicolon, "expected ';' after initializer"); recoverId >= 0 {
+			return
+		}
 	}
 
 	// Condition? ';'
@@ -482,6 +602,8 @@ func needsSemicolon(stmt ast.Stmt) bool {
 	case *ast.While:
 		return false
 	case *ast.For:
+		return false
+	case *ast.ForEach:
 		return false
 
 	case *ast.Return:

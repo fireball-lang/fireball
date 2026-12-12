@@ -79,6 +79,11 @@ impl StringView {
 
 		return view;
 	}
+
+	/// Returns an iterator that produces raw bytes of the string view.
+	pub func iter(self) SliceIter[u8] {
+		return SliceIter:[u8]::new(Slice:[u8] { ptr: self.ptr, size: self.size });
+	}
 }
 
 impl StringView : Eq[StringView] {

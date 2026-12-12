@@ -390,6 +390,8 @@ func (l *Lexer) keywordIdentifier() Token {
 		token.Kind = While
 	case "for":
 		token.Kind = For
+	case "in":
+		token.Kind = In
 
 	case "return":
 		token.Kind = Return

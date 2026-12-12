@@ -22,6 +22,7 @@
 "match" @keyword.control.conditional @keyword
 "while" @keyword.control.repeat @keyword
 "for" @keyword.control.repeat @keyword
+"in" @keyword.control.repeat @keyword
 
 "return" @keyword.control.return @keyword
 "break" @keyword.control @keyword
@@ -85,6 +86,8 @@
 ; Statements
 
 ((arm pattern: (identifier_expr) @keyword) (#eq? @keyword "_"))
+
+(for_each binding_name: (identifier) @variable)
 
 ; Expressions
 

@@ -1800,6 +1800,11 @@ func (c *completions) EnclosingLocalVar(node ast.Node) {
 
 			c.addLocalVar(local)
 
+		case *ast.ForEach:
+			if child == scope.Body {
+				c.addLocalVar(scope.Binding)
+			}
+
 		case *ast.Arm:
 			if child == scope.Body {
 				c.EnclosingArmBindings(scope)

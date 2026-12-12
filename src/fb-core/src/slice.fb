@@ -67,6 +67,16 @@ impl[T] Slice[T] {
 			size: new_size,
 		};
 	}
+
+    /// Returns an iterator that produces copies of the items.
+	pub func iter(self) SliceIter[T] {
+		return SliceIter:[T]::new(*self);
+	}
+
+	/// Returns an iterator that produces immutable references of the items.
+	pub func iter_ref(self) SliceIterRef[T] {
+		return SliceIterRef:[T]::new(*self);
+	}
 }
 
 impl[T: Eq[T]] Slice[T] {
@@ -188,6 +198,21 @@ impl[T] MutSlice[T] {
 			ptr: self.ptr as *K,
 			size: new_size,
 		};
+	}
+
+    /// Returns an iterator that produces copies of the items.
+	pub func iter(self) SliceIter[T] {
+		return SliceIter:[T]::new(*self);
+	}
+
+	/// Returns an iterator that produces immutable references of the items.
+	pub func iter_ref(self) SliceIterRef[T] {
+		return SliceIterRef:[T]::new(*self);
+	}
+
+	/// Returns an iterator that produces mutable references of the items.
+	pub func iter_mut(self) SliceIterRefMut[T] {
+		return SliceIterRefMut:[T]::new(*self);
 	}
 }
 

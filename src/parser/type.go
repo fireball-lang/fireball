@@ -22,6 +22,9 @@ func (p *parser) parseType(allowsVariadic bool) (ast.Type, int) {
 		if p.next.Kind == lexer.Ampersand {
 			return p.parseReferenceType()
 		}
+		if p.next.Kind == lexer.AmpersandAmpersand {
+			return p.parse2ReferenceTypes()
+		}
 		if p.next.Kind == lexer.Star {
 			return p.parsePointerType()
 		}
@@ -40,6 +43,8 @@ func (p *parser) parseType(allowsVariadic bool) (ast.Type, int) {
 		return p.parseTupleType()
 	case lexer.Ampersand:
 		return p.parseReferenceType()
+	case lexer.AmpersandAmpersand:
+		return p.parse2ReferenceTypes()
 	case lexer.Star:
 		return p.parsePointerType()
 	case lexer.Func:
@@ -274,6 +279,43 @@ func (p *parser) parseReferenceType() (t *ast.ReferenceType, recoverId int) {
 
 	// Pointee
 	if t.Pointee, recoverId = p.parseType(false); recoverId >= 0 {
+		return
+	}
+
+	return
+}
+
+func (p *parser) parse2ReferenceTypes() (t *ast.ReferenceType, recoverId int) {
+	t = &ast.ReferenceType{}
+	t.Range_.Start = p.current.Range.Start
+	defer func() {
+		t.Range_.End = p.previous.Range.End
+	}()
+
+	recoverId = -1
+
+	// 'mut'
+	if p.current.Kind == lexer.Mut {
+		p.advance()
+		t.Mutable = true
+	}
+
+	// '&'
+	if recoverId = p.expect(lexer.AmpersandAmpersand, "expected '&' before pointee type"); recoverId >= 0 {
+		return
+	}
+
+	// Pointee
+	t2 := &ast.ReferenceType{}
+	t2.Range_.Start = p.previous.Range.Start
+	defer func() {
+		t2.Range_.End = p.previous.Range.End
+		t2.Range_.End.Column--
+	}()
+
+	t.Pointee = t2
+
+	if t2.Pointee, recoverId = p.parseType(false); recoverId >= 0 {
 		return
 	}
 

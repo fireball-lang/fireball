@@ -31,8 +31,7 @@ enum Flags {
 }
 
 func main() {
-    for (var i = 0; i < 2; i++) {
-        var item = ITEMS[i];
+	for (var item in ITEMS) {
         printf("%s: %d\n".ptr, item.name.ptr, item.value);
     }
 }

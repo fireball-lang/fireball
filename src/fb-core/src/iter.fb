@@ -1,0 +1,79 @@
+mod core;
+
+/// A general iterator interface that can be used in for-each loops.
+pub interface Iterator[T] {
+    /// Advances the iterator and returns the next item.
+    /// `None` is returned when the iterator is "empty".
+	func next(mut self) ?T;
+}
+
+// Slice iterators
+
+/// Basic iterator over a slice that produces copies of the items.
+pub struct SliceIter[T] {
+	current: *T,
+	end: *T,
+}
+
+impl[T] SliceIter[T] {
+	pub func new(slice: []T) Self {
+		return Self { current: slice.ptr, end: &slice.ptr[slice.size] };
+	}
+}
+
+impl[T] SliceIter[T] : Iterator[T] {
+	pub func next(mut self) ?T {
+		if (self.current == self.end) return Option:[T]::none();
+
+		var item = self.current;
+		self.current = &item[1];
+
+		return *item;
+	}
+}
+
+/// Basic iterator over a slice that produces immutable references of the items.
+pub struct SliceIterRef[T] {
+	current: *T,
+	end: *T,
+}
+
+impl[T] SliceIterRef[T] {
+	pub func new(slice: []T) Self {
+		return Self { current: slice.ptr, end: &slice.ptr[slice.size] };
+	}
+}
+
+impl[T] SliceIterRef[T] : Iterator[&T] {
+	pub func next(mut self) ?&T {
+		if (self.current == self.end) return Option:[&T]::none();
+
+		var item = self.current;
+		self.current = &item[1];
+
+		return *((&item as &*T) as &&T);
+	}
+}
+
+/// Basic iterator over a slice that produces mutable references of the items.
+pub struct SliceIterRefMut[T] {
+	current: mut *T,
+	end: mut *T,
+}
+
+impl[T] SliceIterRefMut[T] {
+	pub func new(slice: mut []T) Self {
+		return Self { current: slice.ptr, end: &slice.ptr[slice.size] };
+	}
+}
+
+impl[T] SliceIterRefMut[T] : Iterator[mut &T] {
+	pub func next(mut self) ?mut &T {
+		if (self.current == self.end) return Option:[mut &T]::none();
+
+		var item = self.current;
+		self.current = &item[1];
+
+		return *((&item as &mut *T) as &mut &T);
+	}
+}

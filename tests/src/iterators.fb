@@ -1,0 +1,310 @@
+mod tests::iterators;
+
+// ── Helper types ──────────────────────────────────────────────────────────────
+
+struct Item {
+	value: i32,
+}
+
+struct IntArray {
+	values: [2]i32,
+}
+
+struct Countdown {
+	current: i32,
+	stop:    i32,
+}
+
+impl Countdown : Iterator[i32] {
+	func next(mut self) ?i32 {
+		if (self.current == self.stop) return Option:[i32]::none();
+
+		var value = self.current;
+		self.current -= 1;
+
+		return value;
+	}
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+var makeCalls: i32 = 0;
+
+func makeArray() [3]i32 {
+	makeCalls += 1;
+
+	var items = [3]i32 { 1, 2, 3 };
+	return items;
+}
+
+func makeIter(slice: []i32) SliceIter[i32] {
+	makeCalls += 1;
+	return slice.iter();
+}
+
+func sumImmutableArrayField(data: &IntArray) i32 {
+	var sum = 0;
+
+	for (var x in data.values) {
+		sum += x;
+	}
+
+	return sum;
+}
+
+func firstArrayValue(items: [2]i32) i32 {
+	for (var x in items) {
+		return x;
+	}
+}
+
+func sumIterator[I: mut Iterator[i32]](it: I) i32 {
+	var sum = 0;
+
+	for (var x in it) {
+		sum += x;
+	}
+
+	return sum;
+}
+
+// ── Array for-each ────────────────────────────────────────────────────────────
+
+#[test("array for-each yields values")]
+func arrayValues() bool {
+	var sum = 0;
+
+	for (var x in [4]i32 { 1, 2, 3, 4 }) {
+		sum += x;
+	}
+
+	return sum == 10;
+}
+
+#[test("array for-each through immutable field")]
+func arrayImmutableField() bool {
+	var data = IntArray {
+		values: [2]i32 { 3, 4 },
+	};
+
+	return sumImmutableArrayField(&data) == 7;
+}
+
+#[test("array for-each yields struct copies")]
+func arrayStructCopies() bool {
+	var items = [2]Item {
+		Item { value: 4 },
+		Item { value: 6 },
+	};
+
+	var sum = 0;
+
+	for (var item in items) {
+		sum += item.value;
+		item.value = 0;
+	}
+
+	return sum == 10
+		&& items[0].value == 4
+		&& items[1].value == 6;
+}
+
+#[test("array for-each break and continue")]
+func arrayBreakContinue() bool {
+	var sum = 0;
+
+	for (var x in [5]i32 { 1, 2, 3, 4, 5 }) {
+		if (x == 2) continue;
+		if (x == 4) break;
+
+		sum += x;
+	}
+
+	return sum == 4;
+}
+
+#[test("nested array for-each break exits inner loop")]
+func nestedArrayBreak() bool {
+	var sum = 0;
+
+	for (var x in [2]i32 { 1, 2 }) {
+		for (var y in [2]i32 { 10, 20 }) {
+			if (y == 20) break;
+
+			sum += x + y;
+		}
+	}
+
+	return sum == (1 + 10) + (2 + 10);
+}
+
+#[test("for-each binding shadows outer and restores")]
+func bindingShadowsOuter() bool {
+	var x = 100;
+	var sum = 0;
+
+	for (var x in [2]i32 { 1, 2 }) {
+		sum += x;
+	}
+
+	return sum == 3 && x == 100;
+}
+
+#[test("for-each explicit binding type widens item")]
+func explicitBindingType() bool {
+	var items = [3]i32 { 1, 2, 3 };
+	var sum: i64 = 0;
+
+	for (var x: i64 in items) {
+		sum += x;
+	}
+
+	return sum == 6;
+}
+
+#[test("non-empty array for-each can be terminal")]
+func arrayLoopAlwaysReturns() bool {
+	return firstArrayValue([2]i32 { 7, 8 }) == 7;
+}
+
+// ── Slice iterators ───────────────────────────────────────────────────────────
+
+#[test("slice.iter yields values")]
+func sliceValues() bool {
+	var items = [4]i32 { 2, 4, 6, 8 };
+	var slice: []i32 = items;
+
+	var sum = 0;
+
+	for (var x in slice.iter()) {
+		sum += x;
+	}
+
+	return sum == 20;
+}
+
+#[test("slice.iter over empty slice yields nothing")]
+func emptySliceIter() bool {
+	var slice: []i32;
+	var count = 0;
+
+	for (var _ in slice.iter()) {
+		count += 1;
+	}
+
+	return count == 0;
+}
+
+#[test("slice.iter_ref yields element references")]
+func sliceIterRefs() bool {
+	var items = [3]i32 { 10, 20, 30 };
+	var slice: []i32 = items;
+
+	var captured: &i32 = &items[0];
+
+	for (var x in slice.iter_ref()) {
+		if (*x == 20) captured = x;
+	}
+
+	items[1] = 99;
+	return *captured == 99;
+}
+
+#[test("mut slice reference iterator mutates elements")]
+func mutSliceIterRefs() bool {
+	var items = [3]i32 { 1, 2, 3 };
+	var slice: mut []i32 = items;
+
+	for (var x in slice.iter_mut()) {
+		*x = *x * 2;
+	}
+
+	return items[0] == 2
+		&& items[1] == 4
+		&& items[2] == 6;
+}
+
+#[test("break leaves concrete iterator advanced")]
+func breakAdvancesIterator() bool {
+	var items = [4]i32 { 1, 2, 3, 4 };
+	var slice: []i32 = items;
+	var it = slice.iter();
+
+	var sum = 0;
+
+	for (var x in it) {
+		if (x == 2) break;
+		sum += x;
+	}
+
+	return sum == 1 && it.next().unwrap() == 3;
+}
+
+// ── Custom iterators ──────────────────────────────────────────────────────────
+
+#[test("custom iterator continue and exhaustion")]
+func customIteratorContinue() bool {
+	var it = Countdown { current: 3, stop: 0 };
+	var sum = 0;
+
+	for (var x in it) {
+		if (x == 2) continue;
+
+		sum = sum * 10 + x;
+	}
+
+	return sum == 31 && it.next().is_none();
+}
+
+#[test("generic function over Iterator parameter")]
+func genericIteratorParam() bool {
+	return sumIterator:[Countdown](Countdown { current: 4, stop: 0 }) == 10;
+}
+
+#[test("interface iterator dispatch")]
+func interfaceIteratorDispatch() bool {
+	var it = Countdown { current: 3, stop: 0 };
+	var erased: mut Iterator[i32] = &it;
+
+	var sum = 0;
+
+	for (var x in erased) {
+		sum += x;
+	}
+
+	return sum == 6;
+}
+
+// ── Other iterables ───────────────────────────────────────────────────────────
+
+#[test("StringView.iter yields bytes")]
+func stringViewIter() bool {
+	var sum: u32 = 0;
+
+	for (var b in "abc".iter()) {
+		sum += b as u32;
+	}
+
+	return sum == 294;
+}
+
+// ── Evaluation order ──────────────────────────────────────────────────────────
+
+#[test("for-each evaluates iterable once")]
+func evaluatesIterableOnce() bool {
+	makeCalls = 0;
+
+	var source = [2]i32 { 10, 20 };
+	var slice: []i32 = source;
+	var sum = 0;
+
+	for (var x in makeArray()) {
+		sum += x;
+	}
+
+	for (var x in makeIter(slice)) {
+		sum += x;
+	}
+
+	return makeCalls == 2 && sum == 36;
+}

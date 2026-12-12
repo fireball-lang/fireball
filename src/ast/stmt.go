@@ -194,6 +194,33 @@ func (f *For) Children() iter.Seq[Node] {
 
 func (f *For) _isStmt() {}
 
+// ForEach
+
+type ForEach struct {
+	baseNode
+
+	Binding *Var
+	Expr    Expr
+
+	Body Stmt
+}
+
+func (f *ForEach) Children() iter.Seq[Node] {
+	return func(yield func(Node) bool) {
+		if !yield(f.Binding) {
+			return
+		}
+		if !yield(f.Expr) {
+			return
+		}
+		if !yield(f.Body) {
+			return
+		}
+	}
+}
+
+func (f *ForEach) _isStmt() {}
+
 // Return
 
 type Return struct {
