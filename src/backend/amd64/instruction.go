@@ -500,7 +500,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 
 		// Zero initializer / Null
 		switch inst.Value.(type) {
-		case *ir.ZeroInitializer, *ir.Null:
+		case *ir.ZeroInitializer, *ir.Poison, *ir.Null:
 			b.ZeroMemory(asm.RCX, inst.Value.Type().Info().Size, inst.Volatile)
 			return
 		}
@@ -1650,9 +1650,9 @@ func (b *backend) PrepareIDiv(left, right ir.Value, typ ir.Type, kind ir.DivKind
 
 func (b *backend) LoadOperand(val ir.Value, intReg asm.Operand, fpReg asm.Operand) floatMode {
 	switch val := val.(type) {
-	case *ir.ZeroInitializer:
+	case *ir.ZeroInitializer, *ir.Poison:
 		// Floating point zero
-		if mode := getFloatMode(val.Typ); mode != none {
+		if mode := getFloatMode(val.Type()); mode != none {
 			if mode == f32 {
 				b.asm.Xorps(fpReg, fpReg)
 				return f32
@@ -1839,7 +1839,7 @@ func (b *backend) LoadAddress(val ir.Value, reg asm.Operand) {
 	case *ir.Function:
 		b.asm.Lea(reg, asm.Rip(b.funSymbols[v]))
 
-	case *ir.ZeroInitializer:
+	case *ir.ZeroInitializer, *ir.Poison:
 		info := v.Type().Info()
 		start := b.PrepareSectionData(b.rodata, info)
 

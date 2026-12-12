@@ -7,12 +7,18 @@ import (
 	"slices"
 )
 
+type namedMetaRefs struct {
+	name string
+	refs []MetaRef
+}
+
 type Module struct {
 	Path       string
 	DataLayout string
 	Triple     string
 
-	namedStructs map[string]*RefStructType
+	namedStructs        []*RefStructType
+	namedStructsNameMap map[string]*RefStructType
 
 	globalVars       []*GlobalVar
 	globalVarNameMap map[string]*GlobalVar
@@ -20,7 +26,8 @@ type Module struct {
 	functions       []*Function
 	functionNameMap map[string]*Function
 
-	namedMetaRefs map[string][]MetaRef
+	namedMetaRefs        []namedMetaRefs
+	namedMetaRefsNameMap map[string][]MetaRef
 
 	metaNodes []MetaNode
 
@@ -31,10 +38,10 @@ type Module struct {
 
 func NewModule() *Module {
 	return &Module{
-		namedStructs:     make(map[string]*RefStructType),
-		namedMetaRefs:    make(map[string][]MetaRef),
-		functionNameMap:  make(map[string]*Function),
-		globalVarNameMap: make(map[string]*GlobalVar),
+		namedStructsNameMap:  make(map[string]*RefStructType),
+		namedMetaRefsNameMap: make(map[string][]MetaRef),
+		functionNameMap:      make(map[string]*Function),
+		globalVarNameMap:     make(map[string]*GlobalVar),
 	}
 }
 
@@ -63,7 +70,8 @@ func (m *Module) ShallowClone(parts CloneParts) *Module {
 	}
 
 	if parts&Structs != 0 {
-		n.namedStructs = maps.Clone(m.namedStructs)
+		n.namedStructs = m.namedStructs
+		n.namedStructsNameMap = maps.Clone(m.namedStructsNameMap)
 	}
 
 	if parts&GlobalVariables != 0 {
@@ -77,7 +85,8 @@ func (m *Module) ShallowClone(parts CloneParts) *Module {
 	}
 
 	if parts&Metas != 0 {
-		n.namedMetaRefs = maps.Clone(m.namedMetaRefs)
+		n.namedMetaRefs = m.namedMetaRefs
+		n.namedMetaRefsNameMap = maps.Clone(m.namedMetaRefsNameMap)
 		n.metaNodes = m.metaNodes
 	}
 
@@ -102,15 +111,16 @@ func (m *Module) NamedStruct(name string, s StructType) *RefStructType {
 		Struct: s,
 	}
 
-	m.namedStructs[name] = ref
+	m.namedStructs = append(m.namedStructs, ref)
+	m.namedStructsNameMap[name] = ref
 
 	return ref
 }
 
 func (m *Module) NamedStructs() iter.Seq2[string, StructType] {
 	return func(yield func(string, StructType) bool) {
-		for name, ref := range m.namedStructs {
-			if !yield(name, ref.Struct) {
+		for _, ref := range m.namedStructs {
+			if !yield(ref.Name, ref.Struct) {
 				return
 			}
 		}
@@ -198,15 +208,22 @@ func (m *Module) Functions() iter.Seq[*Function] {
 // Named meta nodes
 
 func (m *Module) AddNamedMetaRefs(name string, refs ...MetaRef) {
-	if _, ok := m.namedMetaRefs[name]; ok {
+	if _, ok := m.namedMetaRefsNameMap[name]; ok {
 		panic("ir.Module.AddNamedMetaRefs() - Meta node with name '" + name + "' already exists")
 	}
 
-	m.namedMetaRefs[name] = refs
+	m.namedMetaRefs = append(m.namedMetaRefs, namedMetaRefs{name: name, refs: refs})
+	m.namedMetaRefsNameMap[name] = refs
 }
 
 func (m *Module) NamedMetaRefs() iter.Seq2[string, []MetaRef] {
-	return maps.All(m.namedMetaRefs)
+	return func(yield func(string, []MetaRef) bool) {
+		for _, refs := range m.namedMetaRefs {
+			if !yield(refs.name, refs.refs) {
+				return
+			}
+		}
+	}
 }
 
 // Meta nodes
@@ -286,7 +303,7 @@ func (m *Module) Summaries() iter.Seq2[Summary, SummaryRef] {
 // Utils
 
 func (m *Module) SymbolExists(name string) bool {
-	if _, ok := m.namedStructs[name]; ok {
+	if _, ok := m.namedStructsNameMap[name]; ok {
 		return true
 	}
 

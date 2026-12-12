@@ -85,7 +85,7 @@ func (b *backend) GenerateGlobalVar(gVar *ir.GlobalVar) {
 
 func (b *backend) WriteIrValue(value ir.Value, section *obj.Section, start uint64, data []uint8, off uint32) uint32 {
 	switch init := value.(type) {
-	case *ir.ZeroInitializer, *ir.Null:
+	case *ir.ZeroInitializer, *ir.Poison, *ir.Null:
 		// nop, already zero initialized
 		return off + value.Type().Info().Size
 

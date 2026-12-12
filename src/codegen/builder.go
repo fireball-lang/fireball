@@ -65,11 +65,21 @@ func (a *ArrayBuilder) Build() ir.Value {
 
 	var arrayValue ir.Value
 
-	if constantCount == 0 {
-		arrayValue = &ir.ZeroInitializer{Typ: typ}
+	if constantCount == 0 && len(a.values) == int(a.typ.Size) {
+		arrayValue = &ir.Poison{Typ: typ}
 	} else {
+		if init.Elements == nil {
+			init.Elements = make([]ir.Value, a.typ.Size)
+		}
+
 		for i := uint32(0); i < a.typ.Size; i++ {
-			if init.Elements[i] == nil {
+			if init.Elements[i] != nil {
+				continue
+			}
+
+			if int(i) < len(a.values) {
+				init.Elements[i] = &ir.Poison{Typ: typ.Element}
+			} else {
 				init.Elements[i] = &ir.ZeroInitializer{Typ: typ.Element}
 			}
 		}
@@ -128,33 +138,56 @@ func (s *StructBuilder) Build() ir.Value {
 			fields = t.Struct.Fields
 		}
 
-		for _, storage := range s.fields {
-			if ir.IsConstant(storage) {
-				return &ir.Struct{
-					Typ: typ,
-					Fields: []ir.Value{
-						&ir.ZeroInitializer{Typ: fields[0].Type},
-						storage,
-					},
-				}
+		var storage ir.Value
+
+		for name, value := range s.fields {
+			if s.typ.Field(name) == nil {
+				panic("codegen.StructBuilder.Build() - Failed to find field '" + name + "' on type '" + s.typ.String() + "'")
 			}
 
-			if s.c.fun == nil {
-				panic("codegen.StructBuilder.Build() - Runtime union outside function")
-			}
+			storage = value
+		}
 
-			return s.c.Emitter.InsertValue(
-				&ir.ZeroInitializer{Typ: typ},
-				storage,
-				1,
-			)
+		if ir.IsConstant(storage) {
+			return &ir.Struct{
+				Typ: typ,
+				Fields: []ir.Value{
+					&ir.ZeroInitializer{Typ: fields[0].Type},
+					storage,
+				},
+			}
+		}
+
+		if s.c.fun == nil {
+			panic("codegen.StructBuilder.Build() - Runtime union outside function")
+		}
+
+		return s.c.Emitter.InsertValue(
+			&ir.ZeroInitializer{Typ: typ},
+			storage,
+			1,
+		)
+	}
+
+	// Validate fields
+	for name := range s.fields {
+		if _, i := typ.Field(name); i < 0 {
+			panic("codegen.structBuilder.Build() - Failed to find field '" + name + "' on type '" + s.typ.String() + "'")
 		}
 	}
 
 	// Constants
 	constantCount := 0
+	setCount := 0
 
-	for _, value := range s.fields {
+	for _, field := range s.typ.Fields {
+		value, ok := s.fields[field.Name]
+		if !ok {
+			continue
+		}
+
+		setCount++
+
 		if ir.IsConstant(value) {
 			constantCount++
 		}
@@ -170,11 +203,11 @@ func (s *StructBuilder) Build() ir.Value {
 		Fields: fields,
 	}
 
-	for name, value := range s.fields {
-		if ir.IsConstant(value) {
-			_, i := typ.Field(name)
+	for _, field := range s.typ.Fields {
+		if value, ok := s.fields[field.Name]; ok && ir.IsConstant(value) {
+			_, i := typ.Field(field.Name)
 			if i < 0 {
-				panic("codegen.structBuilder.Build() - Failed to find field '" + name + "' on type '" + s.typ.String() + "'")
+				panic("codegen.structBuilder.Build() - Failed to find field '" + field.Name + "' on type '" + s.typ.String() + "'")
 			}
 
 			init.Fields[i] = value
@@ -192,12 +225,22 @@ func (s *StructBuilder) Build() ir.Value {
 
 	var structValue ir.Value
 
-	if constantCount == 0 {
-		structValue = &ir.ZeroInitializer{Typ: typ}
+	if constantCount == 0 && setCount == len(s.typ.Fields) {
+		structValue = &ir.Poison{Typ: typ}
 	} else {
+		if init.Fields == nil {
+			init.Fields = make([]ir.Value, len(s.typ.Fields))
+		}
+
 		for _, field := range s.typ.Fields {
-			if value, ok := s.fields[field.Name]; !ok || !ir.IsConstant(value) {
-				fieldTyp, i := typ.Field(field.Name)
+			fieldTyp, i := typ.Field(field.Name)
+			if init.Fields[i] != nil {
+				continue
+			}
+
+			if _, ok := s.fields[field.Name]; ok {
+				init.Fields[i] = &ir.Poison{Typ: fieldTyp}
+			} else {
 				init.Fields[i] = &ir.ZeroInitializer{Typ: fieldTyp}
 			}
 		}
@@ -205,15 +248,14 @@ func (s *StructBuilder) Build() ir.Value {
 		structValue = init
 	}
 
-	for name, value := range s.fields {
-		if !ir.IsConstant(value) {
-			_, i := typ.Field(name)
-			if i < 0 {
-				panic("codegen.structBuilder.Build() - Failed to find field '" + name + "' on type '" + s.typ.String() + "'")
-			}
-
-			structValue = s.c.Emitter.InsertValue(structValue, value, uint32(i))
+	for _, field := range s.typ.Fields {
+		value, ok := s.fields[field.Name]
+		if !ok || ir.IsConstant(value) {
+			continue
 		}
+
+		_, i := typ.Field(field.Name)
+		structValue = s.c.Emitter.InsertValue(structValue, value, uint32(i))
 	}
 
 	return structValue
@@ -246,6 +288,12 @@ func (u *UnionBuilder) Build() ir.Value {
 	c, cas := u.c, u.cas
 	typ := cas.Union
 
+	for name := range u.fields {
+		if cas.Field(name) == nil {
+			panic("codegen.UnionBuilder.Build() - Failed to find field '" + name + "' in union case '" + cas.Name + "'")
+		}
+	}
+
 	underlying := typ.Underlying().(*types.Struct)
 
 	dataField := underlying.Field("data")
@@ -264,8 +312,10 @@ func (u *UnionBuilder) Build() ir.Value {
 		} else {
 			builder := c.Struct(cas.PayloadType().(*types.Struct))
 
-			for name, value := range u.fields {
-				builder.Set(name, value)
+			for _, field := range cas.Fields {
+				if value, ok := u.fields[field.Name]; ok {
+					builder.Set(field.Name, value)
+				}
 			}
 
 			payload = builder.Build()

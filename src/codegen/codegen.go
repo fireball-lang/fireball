@@ -53,6 +53,8 @@ type Codegen struct {
 	bVariables *ir.Block
 	bEntry     *ir.Block
 
+	bitcastSlots map[ir.TypeInfo]ir.Value
+
 	bLoopBreak    *ir.Block
 	bLoopContinue *ir.Block
 
@@ -726,8 +728,13 @@ func (c *Codegen) materializeConstValue(file *ast.File, typNode ast.Type, value 
 		c.Emitter.Store(c.GetIrValue(val, typ), ptr)
 	} else {
 		// Generic associated constants are evaluated with substitutions here.
-		c.Emitter.Store(&ir.ZeroInitializer{Typ: irTyp}, ptr)
-		c.Emitter.Store(c.GenerateExpr(value), ptr)
+		irValue := c.GenerateExpr(value)
+
+		if irValue.Type().Info().Size < irTyp.Info().Size {
+			c.Emitter.Store(&ir.ZeroInitializer{Typ: irTyp}, ptr)
+		}
+
+		c.Emitter.Store(irValue, ptr)
 	}
 
 	c.substitutions = prevSubstitutions
@@ -1068,10 +1075,25 @@ func (c *Codegen) BitCast(value ir.Value, typ ir.Type) ir.Value {
 		slotType = typ
 	}
 
-	ptr := c.Alloca(slotType, "bitcast")
-	c.Emitter.Store(&ir.ZeroInitializer{Typ: slotType}, ptr)
-	c.Emitter.Store(value, ptr)
+	// Reuse a scratch slot for the same size/alignment instead of allocating
+	// a new one for every bit cast. Each cast does a store followed by a load,
+	// so the slot is never needed across casts.
+	info := slotType.Info()
 
+	ptr, ok := c.bitcastSlots[info]
+	if !ok {
+		ptr = c.Alloca(slotType, "bitcast")
+
+		if c.bitcastSlots != nil {
+			c.bitcastSlots[info] = ptr
+		}
+	}
+
+	if slotType.Info().Size > value.Type().Info().Size {
+		c.Emitter.Store(&ir.ZeroInitializer{Typ: slotType}, ptr)
+	}
+
+	c.Emitter.Store(value, ptr)
 	return c.Emitter.Load(typ, ptr)
 }
 

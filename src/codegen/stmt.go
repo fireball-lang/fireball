@@ -222,17 +222,27 @@ func (c *Codegen) VisitMatch(m *ast.Match) int {
 func (c *Codegen) PrepareUnionMatch(expr ast.Expr, typ *types.Union) (tag, storage ir.Value) {
 	layout := c.Types.Get(typ).(ir.StructLikeType)
 
-	_, tagIndex := layout.Field("tag")
+	tagType, tagIndex := layout.Field("tag")
 	_, dataIndex := layout.Field("data")
 	if tagIndex < 0 || dataIndex < 0 {
 		panic("codegen.Codegen.PrepareUnionMatch() - Invalid union layout")
 	}
 
-	value := c.Load(expr)
-	tag = c.Emitter.ExtractValue(value, uint32(tagIndex))
+	var slot ir.Value
 
-	slot := c.Alloca(layout, "match.union")
-	c.Emitter.Store(value, slot)
+	if c.Sema.ExprInfos[expr].Address {
+		// The union already lives in memory, use it directly instead of copying it
+		slot = c.GenerateExpr(expr)
+
+		tagPtr := c.Emitter.GetElementPtrConst(layout, slot, 0, uint32(tagIndex))
+		tag = c.Emitter.Load(tagType, tagPtr)
+	} else {
+		value := c.Load(expr)
+		tag = c.Emitter.ExtractValue(value, uint32(tagIndex))
+
+		slot = c.Alloca(layout, "match.union")
+		c.Emitter.Store(value, slot)
+	}
 
 	storage = c.Emitter.GetElementPtrConst(layout, slot, 0, uint32(dataIndex), 1)
 	return tag, storage
@@ -389,7 +399,11 @@ func (c *Codegen) VisitWhile(w *ast.While) int {
 	}
 
 	// Create blocks
-	bCondition := c.fun.NewBlock("while.condition")
+	var bCondition *ir.Block
+	if !isLiteral {
+		bCondition = c.fun.NewBlock("while.condition")
+	}
+
 	bBody := c.fun.NewBlock("while.body")
 
 	var bExit *ir.Block
@@ -405,23 +419,27 @@ func (c *Codegen) VisitWhile(w *ast.While) int {
 	}()
 
 	c.bLoopBreak = bExit
-	c.bLoopContinue = bCondition
+	if bCondition != nil {
+		c.bLoopContinue = bCondition
+	} else {
+		c.bLoopContinue = bBody
+	}
 
 	// Condition
-	c.Emitter.Br(bCondition)
-	c.Emitter.Begin(bCondition)
+	if bCondition != nil {
+		c.Emitter.Br(bCondition)
+		c.Emitter.Begin(bCondition)
 
-	if isLiteral {
-		c.Emitter.Br(bBody)
-	} else {
 		condition := c.LoadImplicitCast(w.Condition, types.PrimitiveBool)
 		c.Emitter.BrCond(condition, bBody, bExit)
+	} else {
+		c.Emitter.Br(bBody)
 	}
 
 	// Body
 	c.Emitter.Begin(bBody)
 	c.GenerateStmt(w.Body)
-	c.Emitter.Br(bCondition)
+	c.Emitter.Br(c.bLoopContinue)
 
 	// Exit
 	if bExit != nil {

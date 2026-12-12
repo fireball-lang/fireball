@@ -250,8 +250,8 @@ func (e *Evaluator) getRegister(val ir.Value) Register {
 	case *ir.Null:
 		return Register{}
 
-	case *ir.ZeroInitializer:
-		return getZeroInitializedRegister(val.Typ)
+	case *ir.ZeroInitializer, *ir.Poison:
+		return getZeroInitializedRegister(val.Type())
 
 	case *ir.Integer:
 		return Register{Scalar: val.Value.TwosComplement()}
@@ -345,7 +345,7 @@ func (e *Evaluator) writeIrValue(constant ir.Value, data []uint8) {
 	size := uint64(constant.Type().Info().Size)
 
 	switch val := constant.(type) {
-	case *ir.Null, *ir.ZeroInitializer:
+	case *ir.Null, *ir.ZeroInitializer, *ir.Poison:
 		for i := range size {
 			data[i] = 0
 		}

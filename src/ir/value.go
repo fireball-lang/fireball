@@ -39,6 +39,16 @@ func (z *ZeroInitializer) Type() Type {
 	return z.Typ
 }
 
+// Poison
+
+type Poison struct {
+	Typ Type
+}
+
+func (p *Poison) Type() Type {
+	return p.Typ
+}
+
 // Null
 
 type Null struct{}
@@ -183,7 +193,7 @@ func (a *Assembly) Type() Type {
 
 func IsConstant(value Value) bool {
 	switch value.(type) {
-	case *ZeroInitializer, *Null, *Integer, *FloatV, *DoubleV, *String, *Vector, *Array, *Struct:
+	case *ZeroInitializer, *Poison, *Null, *Integer, *FloatV, *DoubleV, *String, *Vector, *Array, *Struct:
 		return true
 	case *GlobalVar, *Function:
 		return true

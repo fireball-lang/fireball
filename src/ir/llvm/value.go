@@ -19,6 +19,9 @@ func (w *writer) value(value ir.Value) {
 	case *ir.ZeroInitializer:
 		w.string("zeroinitializer")
 
+	case *ir.Poison:
+		w.string("poison")
+
 	case *ir.Null:
 		w.string("null")
 

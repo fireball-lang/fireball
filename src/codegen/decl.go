@@ -34,6 +34,8 @@ func (c *Codegen) BeginFunc(f *ast.Func, typ *types.Func, fun *ir.Function) {
 	c.bVariables = fun.NewBlock("fun.variables")
 	c.bEntry = fun.NewBlock("fun.entry")
 
+	c.bitcastSlots = make(map[ir.TypeInfo]ir.Value)
+
 	// Variables
 	c.Emitter.Begin(c.bVariables)
 
@@ -117,6 +119,8 @@ func (c *Codegen) EndFunc() {
 
 	c.bEntry = nil
 	c.bVariables = nil
+
+	c.bitcastSlots = nil
 
 	c.scope.Pop()
 	c.Emitter.PopScope()

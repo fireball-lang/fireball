@@ -734,12 +734,34 @@ func (c *Codegen) VisitIndex(i *ast.Index) ir.Value {
 	}
 
 	// Array indexing
+	arrayTyp := typ.(*types.Array)
+
 	irTyp := c.Types.Get(typ)
+	elementTyp := c.Types.Get(arrayTyp.Element)
+
+	address := c.Sema.ExprInfos[i].Address
+
+	// Constant index
+	if n, ok := i.Index.(*ast.Number); ok && lexer.IsInteger(n.Token.Kind) {
+		index := uint32(lexer.ParseInteger(n.Token).Unsigned())
+
+		if address {
+			ptr := c.GenerateExpr(i.Expr)
+
+			c.Emitter.SetDebugLocation(i.Index.Range().Start)
+			return c.Emitter.GetElementPtrConst(irTyp, ptr, 0, index)
+		}
+
+		value := c.GenerateExpr(i.Expr)
+
+		c.Emitter.SetDebugLocation(i.Index.Range().Start)
+		return c.Emitter.ExtractValue(value, index)
+	}
 
 	var ptr ir.Value
 
 	// Get pointer to expression
-	if c.Sema.ExprInfos[i].Address {
+	if address {
 		ptr = c.GenerateExpr(i.Expr)
 	} else {
 		value := c.GenerateExpr(i.Expr)
@@ -752,9 +774,8 @@ func (c *Codegen) VisitIndex(i *ast.Index) ir.Value {
 	index = c.ExtendIndex(index, rawIndexType)
 	value := c.Emitter.GetElementPtrDyn(irTyp, ptr, ir.False, index)
 
-	if !c.Sema.ExprInfos[i].Address {
-		typ := c.Types.Get(typ.(*types.Array).Element)
-		value = c.Emitter.Load(typ, value)
+	if !address {
+		value = c.Emitter.Load(elementTyp, value)
 	}
 
 	return value
