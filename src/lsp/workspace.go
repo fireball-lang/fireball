@@ -61,32 +61,35 @@ func (w *Workspace) reload(s *Server, ctx context.Context) bool {
 		return false
 	}
 
-	// Lock the workspace mutex
-	w.mutex.Lock()
+	// Lock the workspace mutex. The lock is released by the deferred unlock even
+	// if parsing panics, otherwise the workspace is wedged forever.
+	func() {
+		w.mutex.Lock()
+		defer w.mutex.Unlock()
 
-	// Update native watcher
-	w.removeWatchers(s)
+		// Update native watcher
+		w.removeWatchers(s)
 
-	for _, proj := range projMap {
-		if s.nativeWatcher != nil {
-			s.nativeWatcher.AddRecursive(filepath.Join(proj.Path, "src"))
+		for _, proj := range projMap {
+			if s.nativeWatcher != nil {
+				s.nativeWatcher.AddRecursive(filepath.Join(proj.Path, "src"))
+			}
 		}
-	}
 
-	// Set maps
-	w.projMap = projMap
-	w.depMap = depMap
+		// Set maps
+		w.projMap = projMap
+		w.depMap = depMap
 
-	// Create documents
-	for _, proj := range projMap {
-		for _, file := range proj.Files {
-			file.Data = &Document{}
+		// Create documents
+		for _, proj := range projMap {
+			for _, file := range proj.Files {
+				file.Data = &Document{}
+			}
 		}
-	}
 
-	// Initial parse
-	w.parseFiles(nil)
-	w.mutex.Unlock()
+		// Initial parse
+		w.parseFiles(nil)
+	}()
 
 	s.publishDiagnostics(ctx)
 

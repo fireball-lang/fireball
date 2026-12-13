@@ -4,6 +4,7 @@ import (
 	"context"
 	"fireball/core"
 	"fireball/project"
+	"log/slog"
 	"reflect"
 	"sync"
 
@@ -39,7 +40,13 @@ func (s *Server) publishDiagnostics(ctx context.Context) {
 var emptyDiagnostics = []protocol.Diagnostic{}
 
 func (s *Server) publishFileDiagnostics(ctx context.Context, file *project.File) {
-	document := file.Data.(*Document)
+	document, ok := file.Data.(*Document)
+	if !ok {
+		// Files without a document are skipped instead of panicking: a panic here
+		// used to fail the whole jsonrpc2 connection.
+		return
+	}
+
 	diagnostics := emptyDiagnostics
 
 	for diagnostic := range file.Diagnostics() {
@@ -52,7 +59,8 @@ func (s *Server) publishFileDiagnostics(ctx context.Context, file *project.File)
 			severity = protocol.DiagnosticSeverityError
 
 		default:
-			panic("lsp.Handler.publishFileDiagnostics() - Invalid diagnostic kind")
+			slog.Error("lsp.Server.publishFileDiagnostics() - Invalid diagnostic kind", "kind", diagnostic.Kind)
+			continue
 		}
 
 		var tags protocol.DiagnosticTags
@@ -84,7 +92,10 @@ func (s *Server) publishFileDiagnostics(ctx context.Context, file *project.File)
 }
 
 func (s *Server) clearFileDiagnostics(ctx context.Context, file *project.File) {
-	document := file.Data.(*Document)
+	document, ok := file.Data.(*Document)
+	if !ok {
+		return
+	}
 
 	document.mu.Lock()
 	defer document.mu.Unlock()

@@ -1,6 +1,9 @@
 package lsp
 
 import (
+	"fmt"
+	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/petermattis/goid"
@@ -61,8 +64,10 @@ func (m *reentrantRWMutex) Unlock() {
 		m.writerID = 0
 
 		if m.writerReads > 0 {
-			// Downgrade: transfer writerReads into the standard readers map
-			m.readers[id] = m.writerReads
+			// A nested read lock outlived its writer. Releasing it here is the only
+			// safe option: keeping it would leak a reader entry forever and wedge the
+			// workspace the same way a leaked write lock does.
+			slog.Error("lsp.reentrantRWMutex - unlock with outstanding read locks", "count", m.writerReads, "state", m.stateLocked())
 			m.writerReads = 0
 		}
 
@@ -119,6 +124,26 @@ func (m *reentrantRWMutex) RUnlock() {
 	if len(m.readers) == 0 {
 		m.cond.Broadcast()
 	}
+}
+
+// state returns a human-readable snapshot of the mutex, intended for debugging
+// leaked or long held locks.
+func (m *reentrantRWMutex) state() string {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	return m.stateLocked()
+}
+
+// stateLocked is state for callers that already hold m.mutex.
+func (m *reentrantRWMutex) stateLocked() string {
+	ids := make([]int64, 0, len(m.readers))
+	for id := range m.readers {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+
+	return fmt.Sprintf("writerID=%d writerCount=%d writerReads=%d writersWaiting=%d readers=%v", m.writerID, m.writerCount, m.writerReads, m.writersWaiting, ids)
 }
 
 func (m *reentrantRWMutex) RLocker() sync.Locker { return (*rlocker)(m) }

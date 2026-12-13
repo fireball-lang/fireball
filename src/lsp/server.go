@@ -250,9 +250,12 @@ func (s *Server) DidChangeWorkspaceFolders(ctx context.Context, params *protocol
 
 		s.workspacesMutex.Unlock()
 
-		workspace.mutex.Lock()
-		workspace.removeWatchers(s)
-		workspace.mutex.Unlock()
+		func() {
+			workspace.mutex.Lock()
+			defer workspace.mutex.Unlock()
+
+			workspace.removeWatchers(s)
+		}()
 	}
 
 	for _, folder := range params.Event.Added {
@@ -459,10 +462,11 @@ func (s *Server) DidOpen(ctx context.Context, params *protocol.DidOpenTextDocume
 		}
 
 		// Set document version
-		document := file.Data.(*Document)
-		document.mu.Lock()
-		document.Version = params.TextDocument.Version
-		document.mu.Unlock()
+		if document, ok := file.Data.(*Document); ok {
+			document.mu.Lock()
+			document.Version = params.TextDocument.Version
+			document.mu.Unlock()
+		}
 
 		return []*project.File{file}
 	})
@@ -492,10 +496,11 @@ func (s *Server) DidChange(ctx context.Context, params *protocol.DidChangeTextDo
 		}
 
 		// Set document version
-		document := file.Data.(*Document)
-		document.mu.Lock()
-		document.Version = params.TextDocument.Version
-		document.mu.Unlock()
+		if document, ok := file.Data.(*Document); ok {
+			document.mu.Lock()
+			document.Version = params.TextDocument.Version
+			document.mu.Unlock()
+		}
 
 		return []*project.File{file}
 	})
@@ -508,16 +513,20 @@ func (s *Server) DidClose(_ context.Context, _ *protocol.DidCloseTextDocumentPar
 }
 
 func (s *Server) parseAndPublish(ctx context.Context, workspace *Workspace, mutate func() []*project.File) {
-	workspace.mutex.Lock()
+	// Release the lock even if parsing panics, otherwise the workspace is wedged
+	// forever and every later request blocks on it.
+	func() {
+		workspace.mutex.Lock()
+		defer workspace.mutex.Unlock()
 
-	var files []*project.File
+		var files []*project.File
 
-	if mutate != nil {
-		files = mutate()
-	}
+		if mutate != nil {
+			files = mutate()
+		}
 
-	workspace.parseFiles(files)
-	workspace.mutex.Unlock()
+		workspace.parseFiles(files)
+	}()
 
 	s.publishDiagnostics(ctx)
 }

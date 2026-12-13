@@ -32,15 +32,18 @@ func getLspCmd() *cobra.Command {
 				return err
 			}
 
-			server := &lsp.Server{}
-			_, conn, client := protocol.NewServer(protocol.WithLogger(context.Background(), logger), server, stream)
+			slog.SetDefault(logger)
 
+			server := &lsp.Server{}
 			server.Logger = logger
-			server.Client = client
 
 			server.Env = cfg.GetHost()
 			server.Env.TargetOs = targetOs.Value
 			server.Env.ComputeDerived()
+
+			_, conn, client := protocol.NewServer(protocol.WithLogger(context.Background(), logger), lsp.Guarded(server), stream)
+
+			server.Client = client
 
 			logger.Info("Connected")
 			<-conn.Done()
@@ -59,12 +62,14 @@ type stdioRWC struct{}
 
 func (s stdioRWC) Read(p []byte) (int, error)  { return os.Stdin.Read(p) }
 func (s stdioRWC) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
-func (s stdioRWC) Close() error                { return nil }
+
+func (s stdioRWC) Close() error { return os.Stdin.Close() }
 
 func getStream(port uint16) (jsonrpc2.Stream, *slog.Logger, error) {
 	// STDIO
 	if port == 0 {
-		return jsonrpc2.NewStream(stdioRWC{}), slog.New(slog.DiscardHandler), nil
+		logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+		return jsonrpc2.NewStream(stdioRWC{}), logger, nil
 	}
 
 	// TCP
