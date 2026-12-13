@@ -7,6 +7,7 @@ const (
 	SecData
 	SecReadOnly
 	SecBSS
+	SecDebug
 )
 
 type SymbolScope uint8
@@ -32,6 +33,8 @@ const (
 	RelocAbs32
 	RelocSigned32
 	RelocPC32
+	RelocSecRel32
+	RelocSecIdx
 )
 
 type Arch uint8
@@ -69,11 +72,14 @@ type Section struct {
 
 	Align       uint64
 	Deduplicate bool
+	Associative *Section
 
 	Data []byte
 	Size uint64
 
 	Relocations []Relocation
+
+	Lines []LineEntry
 }
 
 type File struct {
@@ -81,6 +87,8 @@ type File struct {
 
 	Sections []*Section
 	Symbols  []*Symbol
+
+	Unit *Unit
 }
 
 func (f *File) AddSection(section *Section) *Section {
@@ -92,4 +100,20 @@ func (f *File) AddSymbol(symbol *Symbol) *Symbol {
 	f.Symbols = append(f.Symbols, symbol)
 	symbol.ID = uint32(len(f.Symbols))
 	return symbol
+}
+
+// Debug
+
+type LineEntry struct {
+	Offset uint64
+
+	File   string
+	Line   uint32
+	Column uint32
+}
+
+type Unit struct {
+	Producer string
+
+	File string
 }

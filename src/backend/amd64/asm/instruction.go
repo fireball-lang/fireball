@@ -12,6 +12,7 @@ const (
 type Instruction struct {
 	Op      Opcode
 	Flags   Flags
+	LineId  uint32
 	NumArgs uint8
 	Args    [3]Operand
 }

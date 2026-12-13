@@ -127,6 +127,8 @@ func (w *writer) CollectSections() error {
 		case obj.SecBSS:
 			shType = uint32(elf.SHT_NOBITS)
 			flags = uint64(elf.SHF_ALLOC | elf.SHF_WRITE)
+		case obj.SecDebug:
+			// SHT_PROGBITS with flags = 0 (non-allocatable debug metadata)
 		default:
 			return fmt.Errorf("elf.writer.CollectSections() - unknown section kind: %v", sec.Kind)
 		}
@@ -394,7 +396,7 @@ func (w *writer) BuildRelocations() error {
 				rType = uint32(elf.R_X86_64_64)
 			case obj.RelocPC32:
 				rType = uint32(elf.R_X86_64_PC32)
-			case obj.RelocAbs32:
+			case obj.RelocAbs32, obj.RelocSecRel32:
 				rType = uint32(elf.R_X86_64_32)
 			case obj.RelocSigned32:
 				rType = uint32(elf.R_X86_64_32S)
@@ -585,6 +587,8 @@ func DefaultSectionName(kind obj.SectionKind) string {
 		return ".rodata"
 	case obj.SecBSS:
 		return ".bss"
+	case obj.SecDebug:
+		return ".debug"
 	default:
 		return ".data"
 	}

@@ -2,6 +2,7 @@ package asm
 
 import (
 	"fireball/backend/obj"
+	"math"
 )
 
 type Label struct {
@@ -13,6 +14,9 @@ type Emitter struct {
 	instructions []Instruction
 	nextLabelID  uint32
 	labelSymbols map[uint32]*obj.Symbol
+
+	lines  []obj.LineEntry
+	lineId uint32
 
 	Flags Flags
 }
@@ -26,11 +30,15 @@ func NewEmitter() *Emitter {
 
 func (e *Emitter) Instructions() []Instruction          { return e.instructions }
 func (e *Emitter) LabelSymbols() map[uint32]*obj.Symbol { return e.labelSymbols }
+func (e *Emitter) Lines() []obj.LineEntry               { return e.lines }
 
 func (e *Emitter) Reset() {
 	e.instructions = e.instructions[:0]
 	clear(e.labelSymbols)
 	e.nextLabelID = 0
+
+	e.lines = nil
+	e.lineId = 0
 
 	e.Flags = 0
 }
@@ -43,6 +51,25 @@ func (e *Emitter) WithVolatile(volatile bool) Flags {
 	}
 
 	return old
+}
+
+func (e *Emitter) SetLocation(file string, line, column uint32) {
+	if file == "" || line == 0 {
+		e.lineId = 0
+		return
+	}
+
+	entry := obj.LineEntry{
+		Offset: math.MaxUint64,
+		File:   file,
+		Line:   line,
+		Column: column,
+	}
+
+	if e.lineId == 0 || e.lines[len(e.lines)-1] != entry {
+		e.lines = append(e.lines, entry)
+		e.lineId = uint32(len(e.lines))
+	}
 }
 
 // Labels & Alignment
@@ -61,6 +88,7 @@ func (e *Emitter) Label(symbol *obj.Symbol) Label {
 func (e *Emitter) Bind(l Label) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      OcLabel,
+		LineId:  e.lineId,
 		NumArgs: 1,
 		Args:    [3]Operand{{Kind: OpLabel, Val: int64(l.id)}},
 	})
@@ -69,6 +97,7 @@ func (e *Emitter) Bind(l Label) {
 func (e *Emitter) Align(align int) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      OcAlign,
+		LineId:  e.lineId,
 		NumArgs: 1,
 		Args:    [3]Operand{{Kind: OpImm, Val: int64(align)}},
 	})
@@ -77,6 +106,7 @@ func (e *Emitter) Align(align int) {
 func (e *Emitter) EndFunction(symbol *obj.Symbol) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      OcFuncEnd,
+		LineId:  e.lineId,
 		NumArgs: 1,
 		Args:    [3]Operand{{Kind: OpSym, SymbolID: symbol.ID}},
 	})
@@ -458,11 +488,17 @@ func (e *Emitter) Call(callee Operand) {
 }
 
 func (e *Emitter) Ret() {
-	e.instructions = append(e.instructions, Instruction{Op: OcRet})
+	e.instructions = append(e.instructions, Instruction{
+		Op:     OcRet,
+		LineId: e.lineId,
+	})
 }
 
 func (e *Emitter) Ud() {
-	e.instructions = append(e.instructions, Instruction{Op: OcUd})
+	e.instructions = append(e.instructions, Instruction{
+		Op:     OcUd,
+		LineId: e.lineId,
+	})
 }
 
 // Comparisons & Flags
@@ -559,10 +595,33 @@ func (e *Emitter) Setg(dst Operand) {
 
 // Sign Extension & Misc
 
-func (e *Emitter) Cqo()     { e.instructions = append(e.instructions, Instruction{Op: OcCqo}) }
-func (e *Emitter) Cdq()     { e.instructions = append(e.instructions, Instruction{Op: OcCdq}) }
-func (e *Emitter) Syscall() { e.instructions = append(e.instructions, Instruction{Op: OcSyscall}) }
-func (e *Emitter) Nop()     { e.instructions = append(e.instructions, Instruction{Op: OcNop}) }
+func (e *Emitter) Cqo() {
+	e.instructions = append(e.instructions, Instruction{
+		Op:     OcCqo,
+		LineId: e.lineId,
+	})
+}
+
+func (e *Emitter) Cdq() {
+	e.instructions = append(e.instructions, Instruction{
+		Op:     OcCdq,
+		LineId: e.lineId,
+	})
+}
+
+func (e *Emitter) Syscall() {
+	e.instructions = append(e.instructions, Instruction{
+		Op:     OcSyscall,
+		LineId: e.lineId,
+	})
+}
+
+func (e *Emitter) Nop() {
+	e.instructions = append(e.instructions, Instruction{
+		Op:     OcNop,
+		LineId: e.lineId,
+	})
+}
 
 // Floating Point Arithmetic
 
@@ -820,6 +879,7 @@ func (e *Emitter) emit1(op Opcode, size uint8, arg0 Operand) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      op,
 		Flags:   e.Flags,
+		LineId:  e.lineId,
 		NumArgs: 1,
 		Args:    [3]Operand{arg0},
 	})
@@ -836,6 +896,7 @@ func (e *Emitter) emit2(op Opcode, size uint8, arg0, arg1 Operand) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      op,
 		Flags:   e.Flags,
+		LineId:  e.lineId,
 		NumArgs: 2,
 		Args:    [3]Operand{arg0, arg1},
 	})

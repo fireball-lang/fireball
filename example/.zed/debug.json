@@ -4,9 +4,15 @@
 // see: https://zed.dev/docs/debugger
 [
     {
-        "label": "Debug (linux)",
+        "label": "Debug (debug)",
         "adapter": "CodeLLDB",
         "request": "launch",
         "program": "./build/linux-amd64/debug/example/example"
+    },
+    {
+        "label": "Debug (fb)",
+        "adapter": "CodeLLDB",
+        "request": "launch",
+        "program": "./build/linux-amd64/fb/example/example"
     }
 ]

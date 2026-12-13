@@ -216,6 +216,14 @@ func (m *Module) AddNamedMetaRefs(name string, refs ...MetaRef) {
 	m.namedMetaRefsNameMap[name] = refs
 }
 
+func (m *Module) GetNamedMetaRefs(name string) []MetaRef {
+	if refs, ok := m.namedMetaRefsNameMap[name]; ok {
+		return refs
+	}
+
+	return nil
+}
+
 func (m *Module) NamedMetaRefs() iter.Seq2[string, []MetaRef] {
 	return func(yield func(string, []MetaRef) bool) {
 		for _, refs := range m.namedMetaRefs {

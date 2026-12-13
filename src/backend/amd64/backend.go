@@ -87,15 +87,28 @@ func Generate(module *ir.Module, peepholePasses uint8) *obj.File {
 		Align: 8,
 	})
 
+	// Debug
+	if refs := module.GetNamedMetaRefs("llvm.dbg.cu"); len(refs) == 1 {
+		cu := module.GetMeta(refs[0]).(*ir.CompileUnitMeta)
+		file := module.GetMeta(cu.File).(*ir.FileMeta)
+
+		b.file.Unit = &obj.Unit{
+			Producer: cu.Producer,
+			File:     file.Path,
+		}
+	}
+
 	// Generate
 	b.CreateSymbols()
 	b.GenerateSymbols()
 
 	// Finish
 	instructions := b.asm.Instructions()
+	labelSymbols := b.asm.LabelSymbols()
+	lines := b.asm.Lines()
 
 	asm.PeepholeOptimize(instructions, b.peepholePasses)
-	b.text.Data, b.text.Relocations = asm.Encode(instructions, b.file.Symbols, b.asm.LabelSymbols())
+	b.text.Data, b.text.Relocations, b.text.Lines = asm.Encode(instructions, b.file.Symbols, labelSymbols, lines)
 
 	return b.file
 }

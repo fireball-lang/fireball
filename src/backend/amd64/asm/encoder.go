@@ -20,9 +20,11 @@ type encoder struct {
 	fixups       []branchFixup
 	symbols      []*obj.Symbol
 	labelSymbols map[uint32]*obj.Symbol
+
+	lines []obj.LineEntry
 }
 
-func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[uint32]*obj.Symbol) ([]uint8, []obj.Relocation) {
+func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[uint32]*obj.Symbol, lines []obj.LineEntry) ([]uint8, []obj.Relocation, []obj.LineEntry) {
 	defer core.Scope()()
 
 	// Encode
@@ -33,6 +35,8 @@ func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[
 		fixups:       make([]branchFixup, 0, 16),
 		symbols:      symbols,
 		labelSymbols: labelSymbols,
+
+		lines: lines,
 	}
 
 	for i := range instructions {
@@ -60,14 +64,21 @@ func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[
 		e.bytes[f.offset+3] = uint8(disp >> 24)
 	}
 
-	return e.bytes, e.relocations
+	// Compact line entries
+	n := 0
+
+	for _, entry := range lines {
+		if entry.Offset != math.MaxUint64 {
+			lines[n] = entry
+			n++
+		}
+	}
+
+	return e.bytes, e.relocations, lines[:n]
 }
 
 func (a *encoder) Encode(inst *Instruction) {
 	switch inst.Op {
-	case OcNop:
-		a.bytes = append(a.bytes, 0x90)
-
 	case OcLabel:
 		lbl := a.getLabel(inst.Args[0])
 		currentOffset := len(a.bytes)
@@ -88,6 +99,22 @@ func (a *encoder) Encode(inst *Instruction) {
 	case OcFuncEnd:
 		sym := a.symbols[inst.Args[0].SymbolID-1]
 		sym.Size = uint64(len(a.bytes)) - sym.Value
+
+	default:
+		if inst.LineId != 0 {
+			if offset := &a.lines[inst.LineId-1].Offset; *offset == math.MaxUint64 {
+				*offset = uint64(len(a.bytes))
+			}
+		}
+
+		a.encodeInstruction(inst)
+	}
+}
+
+func (a *encoder) encodeInstruction(inst *Instruction) {
+	switch inst.Op {
+	case OcNop:
+		a.bytes = append(a.bytes, 0x90)
 
 	// Integer ALU
 

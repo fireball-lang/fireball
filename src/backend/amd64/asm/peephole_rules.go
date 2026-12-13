@@ -328,6 +328,18 @@ func ruleEliminateCompareBooleanMaterialization(instructions []Instruction, i in
 	next1.Flags |= FlagDeleted
 	next2.Flags |= FlagDeleted
 	next3.Op = jccOp
+
+	// Preserve source location if the surviving branch has none
+	if next3.LineId == 0 {
+		if inst.LineId != 0 {
+			next3.LineId = inst.LineId
+		} else if next1.LineId != 0 {
+			next3.LineId = next1.LineId
+		} else if next2.LineId != 0 {
+			next3.LineId = next2.LineId
+		}
+	}
+
 	return true
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fireball/abi"
 	"fireball/backend/amd64"
+	"fireball/backend/obj/dwarf"
 	"fireball/backend/obj/elf"
 	"fireball/backend/obj/pe"
 	"fireball/codegen"
@@ -257,8 +258,11 @@ func (s *System) compileModule(objPath, irPath string, name string, module *ir.M
 
 		switch strings.Split(s.target.Name, "-")[0] {
 		case "windows":
+			dwarf.Emit(obj) // since Fireball uses the mingw toolchain on Windows, emit DWARF instead of CodeView
 			err = pe.WriteTo(obj, objFilePath)
+
 		case "linux":
+			dwarf.Emit(obj)
 			err = elf.WriteTo(obj, objFilePath)
 		}
 

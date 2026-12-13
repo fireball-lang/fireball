@@ -27,6 +27,11 @@ const (
 	imageRelAMD64Rel32_3 = 0x0007
 	imageRelAMD64Rel32_4 = 0x0008
 	imageRelAMD64Rel32_5 = 0x0009
+	imageRelAMD64Section = 0x000A
+	imageRelAMD64Secrel  = 0x000B
+
+	// Section Characteristics
+	imageScnMemDiscardable = 0x02000000
 
 	// Symbol Storage Classes
 	imageSymClassExternal = 2
@@ -150,13 +155,15 @@ func (w *writer) CollectSections() error {
 			flags = pe.IMAGE_SCN_CNT_INITIALIZED_DATA | pe.IMAGE_SCN_MEM_READ
 		case obj.SecBSS:
 			flags = pe.IMAGE_SCN_CNT_UNINITIALIZED_DATA | pe.IMAGE_SCN_MEM_READ | pe.IMAGE_SCN_MEM_WRITE
+		case obj.SecDebug:
+			flags = pe.IMAGE_SCN_CNT_INITIALIZED_DATA | pe.IMAGE_SCN_MEM_READ | imageScnMemDiscardable
 		default:
 			return fmt.Errorf("pe.writer.CollectSections() - unknown section kind: %v", sec.Kind)
 		}
 
 		flags |= sectionAlignFlag(sec.Align)
 
-		if sec.Deduplicate {
+		if sec.Deduplicate || sec.Associative != nil {
 			flags |= pe.IMAGE_SCN_LNK_COMDAT
 		}
 
@@ -239,7 +246,7 @@ func (w *writer) CollectSymbols() error {
 func (w *writer) BuildCOFFSymbols() error {
 	// 1. Emit section symbol + aux symbol for COMDAT sections
 	for _, sec := range w.sections {
-		if !sec.objSec.Deduplicate {
+		if !sec.objSec.Deduplicate && sec.objSec.Associative == nil {
 			continue
 		}
 
@@ -259,8 +266,19 @@ func (w *writer) BuildCOFFSymbols() error {
 		var aux [pe.COFFSymbolSize]byte
 		w.order.PutUint32(aux[0:4], sec.header.SizeOfRawData)
 		w.order.PutUint16(aux[4:6], uint16(len(sec.objSec.Relocations)))
-		w.order.PutUint16(aux[12:14], uint16(secNum))
-		aux[14] = pe.IMAGE_COMDAT_SELECT_ANY
+
+		if sec.objSec.Associative != nil {
+			assocNum, ok := w.sectionMap[sec.objSec.Associative]
+			if !ok {
+				return fmt.Errorf("pe.writer.BuildCOFFSymbols() - section %q associates with unknown section %q", sec.name, sec.objSec.Associative.Name)
+			}
+
+			w.order.PutUint16(aux[12:14], uint16(assocNum))
+			aux[14] = pe.IMAGE_COMDAT_SELECT_ASSOCIATIVE
+		} else {
+			w.order.PutUint16(aux[12:14], uint16(secNum))
+			aux[14] = pe.IMAGE_COMDAT_SELECT_ANY
+		}
 
 		var auxSym pe.COFFSymbol
 		if err := binary.Read(bytes.NewReader(aux[:]), w.order, &auxSym); err != nil {
@@ -373,6 +391,23 @@ func (w *writer) BakeAddendsAndBuildRelocations() error {
 
 				existing := int32(w.order.Uint32(sec.data[r.Offset : r.Offset+4]))
 				w.order.PutUint32(sec.data[r.Offset:r.Offset+4], uint32(existing+int32(r.Addend)))
+
+			case obj.RelocSecRel32:
+				rType = imageRelAMD64Secrel
+
+				if r.Offset+4 > len(sec.data) {
+					return fmt.Errorf("pe.writer.BakeAddendsAndBuildRelocations() - relocation offset %d out of bounds for section %q (len %d)", r.Offset, sec.name, len(sec.data))
+				}
+
+				existing := int32(w.order.Uint32(sec.data[r.Offset : r.Offset+4]))
+				w.order.PutUint32(sec.data[r.Offset:r.Offset+4], uint32(existing+int32(r.Addend)))
+
+			case obj.RelocSecIdx:
+				rType = imageRelAMD64Section
+
+				if r.Offset+2 > len(sec.data) {
+					return fmt.Errorf("pe.writer.BakeAddendsAndBuildRelocations() - relocation offset %d out of bounds for section %q", r.Offset, sec.name)
+				}
 
 			default:
 				return fmt.Errorf("pe.writer.BakeAddendsAndBuildRelocations() - unsupported relocation kind %v", r.Kind)
@@ -528,6 +563,8 @@ func DefaultSectionName(kind obj.SectionKind) string {
 		return ".rdata"
 	case obj.SecBSS:
 		return ".bss"
+	case obj.SecDebug:
+		return ".debug"
 	default:
 		return ".data"
 	}

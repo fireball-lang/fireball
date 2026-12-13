@@ -68,6 +68,17 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 	}
 
 	// Start function
+	var file string
+
+	if ref := fun.Meta(); ref.Valid() {
+		meta := fun.Module.GetMeta(ref).(*ir.SubprogramMeta)
+		file = fun.Module.GetMeta(meta.File).(*ir.FileMeta).Path
+
+		b.asm.SetLocation(file, meta.Line, 0)
+	} else {
+		b.asm.SetLocation("", 0, 0)
+	}
+
 	b.asm.Bind(b.asm.Label(symbol))
 
 	b.layout = b.CalculateFrameLayout(fun)
@@ -91,6 +102,11 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 		b.asm.Bind(b.blockLabels[block])
 
 		for inst := range block.Instructions() {
+			if ref := inst.Meta(); file != "" && ref.Valid() {
+				meta := fun.Module.GetMeta(ref).(*ir.LocationMeta)
+				b.asm.SetLocation(file, meta.Line, meta.Column)
+			}
+
 			b.GenerateInstruction(inst)
 		}
 	}
@@ -106,9 +122,11 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 	// Finish assembler and symbol
 	if symbol.Section.Deduplicate {
 		instructions := b.asm.Instructions()
+		labelSymbols := b.asm.LabelSymbols()
+		lines := b.asm.Lines()
 
 		asm.PeepholeOptimize(instructions, b.peepholePasses)
-		symbol.Section.Data, symbol.Section.Relocations = asm.Encode(instructions, b.file.Symbols, b.asm.LabelSymbols())
+		symbol.Section.Data, symbol.Section.Relocations, symbol.Section.Lines = asm.Encode(instructions, b.file.Symbols, labelSymbols, lines)
 
 		b.asm = prevAsm
 	}
