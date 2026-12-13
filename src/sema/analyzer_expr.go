@@ -438,7 +438,7 @@ func (a *analyzer) VisitTupleInitializer(t *ast.TupleInitializer) ExprInfo {
 
 func (a *analyzer) VisitSizeOf(s *ast.SizeOf) ExprInfo {
 	typ := a.ResolveAndAnalyzeType(s.Type)
-	if typ == types.Invalid || isUnresolvedGeneric(typ) {
+	if typ == types.Invalid {
 		return ExprInfo{Type: types.Invalid}
 	}
 	if types.IsNonValue(typ) {
@@ -453,7 +453,7 @@ func (a *analyzer) VisitSizeOf(s *ast.SizeOf) ExprInfo {
 
 func (a *analyzer) VisitAlignOf(e *ast.AlignOf) ExprInfo {
 	typ := a.ResolveAndAnalyzeType(e.Type)
-	if typ == types.Invalid || isUnresolvedGeneric(typ) {
+	if typ == types.Invalid {
 		return ExprInfo{Type: types.Invalid}
 	}
 	if types.IsNonValue(typ) {
@@ -468,7 +468,7 @@ func (a *analyzer) VisitAlignOf(e *ast.AlignOf) ExprInfo {
 
 func (a *analyzer) VisitOffsetOf(o *ast.OffsetOf) ExprInfo {
 	typ := a.ResolveAndAnalyzeType(o.Type)
-	if typ == types.Invalid || isUnresolvedGeneric(typ) {
+	if typ == types.Invalid {
 		return ExprInfo{Type: types.Invalid}
 	}
 	if types.IsNonValue(typ) {
@@ -503,28 +503,13 @@ func (a *analyzer) VisitOffsetOf(o *ast.OffsetOf) ExprInfo {
 
 func (a *analyzer) VisitTypeOf(t *ast.TypeOf) ExprInfo {
 	typ := a.ResolveAndAnalyzeType(t.Type)
-	if typ == types.Invalid || isUnresolvedGeneric(typ) {
+	if typ == types.Invalid {
 		return ExprInfo{Type: types.Invalid}
 	}
 
 	return ExprInfo{
 		Type:     &types.Reference{Pointee: a.typeInfoType},
 		CompTime: true,
-	}
-}
-
-func isUnresolvedGeneric(typ types.Type) bool {
-	switch t := typ.(type) {
-	case *types.Struct:
-		return len(t.TypeParams) > 0
-	case *types.Union:
-		return len(t.TypeParams) > 0
-	case *types.Interface:
-		return len(t.TypeParams) > 0
-	case *types.Alias:
-		return len(t.TypeParams) > 0
-	default:
-		return false
 	}
 }
 
