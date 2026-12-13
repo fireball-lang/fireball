@@ -13,6 +13,17 @@ func (p *parser) parseExpr() (ast.Expr, int) {
 }
 
 func (p *parser) parseExprWithPower(minPower int) (left ast.Expr, recoverId int) {
+	// Sub-expression parsers can fail before allocating a node. Expressions are
+	// never nil, so callers (and setParent) can walk the tree unconditionally.
+	defer func() {
+		if core.IsNil(left) {
+			b := &ast.BadExpr{}
+			b.Range_ = p.current.Range
+
+			left = b
+		}
+	}()
+
 	// Prefix
 	if left, recoverId = p.parsePrefixExpr(); recoverId >= 0 {
 		return
@@ -956,15 +967,17 @@ func (p *parser) parseStructInitializer(left ast.Expr) (s *ast.StructInitializer
 	recoverId = -1
 
 	// Type
-	path := left.(*ast.Identifier).Path
-
-	if len(path) == 1 && path[0].Name.Token.Text == "Self" && len(path[0].TypeArgs) == 0 {
+	ident, ok := left.(*ast.Identifier)
+	if !ok {
+		p.reportError(p.current.Range, "expected a type name before '{'")
+		s.Type = &ast.BadType{}
+	} else if len(ident.Path) == 1 && ident.Path[0].Name.Token.Text == "Self" && len(ident.Path[0].TypeArgs) == 0 {
 		t := &ast.SelfType{}
 		t.Range_ = left.Range()
 
 		s.Type = t
 	} else {
-		t := &ast.IdentifierType{Path: path}
+		t := &ast.IdentifierType{Path: ident.Path}
 		t.Range_ = left.Range()
 
 		s.Type = t

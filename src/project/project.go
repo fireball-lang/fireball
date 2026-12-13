@@ -115,6 +115,21 @@ func (p *Project) Analyze(ctx *sema.Context, depMap map[Dependency]*Project) {
 func EvalCompTime(ctx *sema.Context, projects []*Project) {
 	defer core.Scope()()
 
+	// Clear previous results first: evaluation can be skipped below, and stale
+	// diagnostics must not survive.
+	for _, proj := range projects {
+		for _, file := range proj.Files {
+			file.compTimeDiagnostics = nil
+		}
+	}
+
+	// Compile-time evaluation lowers code, so only run it on a clean pipeline.
+	// Invalid code (which the LSP sees constantly while typing) must not reach
+	// codegen through this path.
+	if hasErrors(projects) {
+		return
+	}
+
 	evaluator := comptime.NewEvaluator(ctx)
 
 	for _, proj := range projects {
@@ -128,6 +143,20 @@ func EvalCompTime(ctx *sema.Context, projects []*Project) {
 			file.compTimeDiagnostics = evaluator.Diagnostics(file.Ast)
 		}
 	}
+}
+
+func hasErrors(projects []*Project) bool {
+	for _, proj := range projects {
+		for _, file := range proj.Files {
+			for diagnostic := range file.Diagnostics() {
+				if diagnostic.Kind == core.Error {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
 }
 
 func (p *Project) GetRootScope(depMap map[Dependency]*Project) symbols.Scope {

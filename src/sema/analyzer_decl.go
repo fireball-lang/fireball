@@ -39,16 +39,17 @@ func (a *analyzer) VisitStruct(s *ast.Struct) {
 	// Attributes
 	a.CheckAttributes(s.Attributes(), structAllowedAttributes)
 
-	// Type
-	symbol, _ := a.scopes.GetSymbol(symbols.Type, s.Name().Token.Text)
+	typ, ok := a.sema.NodeTypes[s].(*types.Struct)
+	if !ok {
+		return
+	}
 
-	typ := symbol.Type.(*types.Struct)
 	a.sema.NodeTypes[s] = typ
 
 	// Fields
 	names := make(map[string]any)
 
-	for i, field := range s.Fields {
+	for _, field := range s.Fields {
 		name := field.Name.Token.Text
 		if name == "" {
 			continue
@@ -60,7 +61,7 @@ func (a *analyzer) VisitStruct(s *ast.Struct) {
 
 		a.CheckAttributes(field.Attributes(), fieldAllowedAttributes)
 
-		if typ.Fields[i].Required && typ.Layout == types.LayoutUnion {
+		if fieldTyp := typ.Field(name); fieldTyp != nil && fieldTyp.Required && typ.Layout == types.LayoutUnion {
 			a.Error(field.Name, "union structs cannot have required fields")
 		}
 
@@ -77,10 +78,7 @@ func (a *analyzer) VisitEnum(e *ast.Enum) {
 	// Attributes
 	a.CheckAttributes(e.Attributes(), enumAllowedAttributes)
 
-	// Type
-	symbol, _ := a.scopes.GetSymbol(symbols.Type, e.Name().Token.Text)
-
-	typ, ok := symbol.Type.(*types.Enum)
+	typ, ok := a.sema.NodeTypes[e].(*types.Enum)
 	if !ok {
 		return
 	}
@@ -128,10 +126,7 @@ func (a *analyzer) VisitUnion(u *ast.Union) {
 	// Attributes
 	a.CheckAttributes(u.Attributes(), unionAllowedAttributes)
 
-	// Type
-	symbol, _ := a.scopes.GetSymbol(symbols.Type, u.Name().Token.Text)
-
-	typ, ok := symbol.Type.(*types.Union)
+	typ, ok := a.sema.NodeTypes[u].(*types.Union)
 	if !ok {
 		return
 	}
@@ -195,10 +190,11 @@ func (a *analyzer) VisitInterface(i *ast.Interface) {
 	// Attributes
 	a.CheckAttributes(i.Attributes(), interfaceAllowedAttributes)
 
-	// Type
-	symbol, _ := a.scopes.GetSymbol(symbols.Type, i.Name().Token.Text)
+	typ, ok := a.sema.NodeTypes[i].(*types.Interface)
+	if !ok {
+		return
+	}
 
-	typ := symbol.Type.(*types.Interface)
 	a.sema.NodeTypes[i] = typ
 
 	// Associated types
@@ -549,6 +545,14 @@ func (a *analyzer) VisitGlobalVar(g *ast.GlobalVar) {
 
 	// Initializer
 	typ := a.sema.NodeTypes[g.Type]
+
+	if typ == types.Invalid {
+		if !core.IsNil(g.Initializer) {
+			a.AnalyzeExpr(g.Initializer)
+		}
+
+		return
+	}
 
 	if core.IsNil(g.Initializer) {
 		if !slices.Contains(a.ctx.TypeEnv.GetConformances(typ), a.ctx.Builtins.Zeroable) {

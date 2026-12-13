@@ -36,7 +36,10 @@ func (c *common) VisitArrayType(t *ast.ArrayType) types.Type {
 		return c.Error(t, "arrays of '%s' are not allowed", element).Type
 	}
 
-	size := lexer.ParseInteger(t.Size)
+	size, err := lexer.ParseIntegerChecked(t.Size)
+	if err != nil {
+		return c.Error(t, "array size is out of range").Type
+	}
 	if size.Negative() {
 		return c.Error(t, "array size cannot be negative").Type
 	}
@@ -357,7 +360,8 @@ func (c *common) VisitVariadicType(t *ast.VariadicType) types.Type {
 	return symbol.Type
 }
 
-func (c *common) VisitBadType(_ *ast.BadType) types.Type {
+func (c *common) VisitBadType(t *ast.BadType) types.Type {
+	c.sema.NodeTypes[t] = types.Invalid
 	return types.Invalid
 }
 

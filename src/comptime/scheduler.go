@@ -281,6 +281,10 @@ func (e *Evaluator) ensureType(typ types.Type, errNode ast.Node, seen map[types.
 		return e.ensureType(typ.Element, errNode, seen)
 
 	case *types.Struct:
+		if hasDuplicateFields(typ.Fields) {
+			return false
+		}
+
 		for _, field := range typ.Fields {
 			if !e.ensureType(field.Type, errNode, seen) {
 				return false
@@ -289,6 +293,10 @@ func (e *Evaluator) ensureType(typ types.Type, errNode ast.Node, seen map[types.
 
 	case *types.Union:
 		for _, cas := range typ.Cases {
+			if hasDuplicateUnionCaseFields(cas.Fields) {
+				return false
+			}
+
 			for _, field := range cas.Fields {
 				if !e.ensureType(field.Type, errNode, seen) {
 					return false
@@ -309,4 +317,32 @@ func (e *Evaluator) ensureType(typ types.Type, errNode ast.Node, seen map[types.
 
 	// pointers / references do not need to ensure pointee type
 	return true
+}
+
+func hasDuplicateFields(fields []types.Field) bool {
+	names := make(map[string]struct{}, len(fields))
+
+	for _, field := range fields {
+		if _, ok := names[field.Name]; ok {
+			return true
+		}
+
+		names[field.Name] = struct{}{}
+	}
+
+	return false
+}
+
+func hasDuplicateUnionCaseFields(fields []types.UnionCaseField) bool {
+	names := make(map[string]struct{}, len(fields))
+
+	for _, field := range fields {
+		if _, ok := names[field.Name]; ok {
+			return true
+		}
+
+		names[field.Name] = struct{}{}
+	}
+
+	return false
 }

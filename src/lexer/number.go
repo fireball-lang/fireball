@@ -2,41 +2,35 @@ package lexer
 
 import (
 	"fireball/core"
+	"fmt"
 	"strconv"
 )
 
+// ParseInteger parses token as an integer. It panics on invalid input: callers
+// that handle user input must use ParseIntegerChecked instead.
 func ParseInteger(token Token) core.Integer {
+	val, err := ParseIntegerChecked(token)
+	if err != nil {
+		panic("lexer.ParseInteger() - " + err.Error())
+	}
+
+	return val
+}
+
+// ParseIntegerChecked parses token as an integer, reporting overflow and
+// malformed literals instead of panicking.
+func ParseIntegerChecked(token Token) (core.Integer, error) {
 	switch token.Kind {
 	case BinaryInteger:
-		val, err := parseInteger(token.Text[2:], 2)
-		if err != nil {
-			panic("lexer.ParseInteger() - Failed to parse binary integer")
-		}
-		return val
-
+		return parseInteger(token.Text[2:], 2)
 	case HexInteger:
-		val, err := parseInteger(token.Text[2:], 16)
-		if err != nil {
-			panic("lexer.ParseInteger() - Failed to parse hexadecimal integer")
-		}
-		return val
-
+		return parseInteger(token.Text[2:], 16)
 	case UnsignedInteger:
-		val, err := parseInteger(token.Text[:len(token.Text)-1], 10)
-		if err != nil {
-			panic("lexer.ParseInteger() - Failed to parse unsigned integer")
-		}
-		return val
-
+		return parseInteger(token.Text[:len(token.Text)-1], 10)
 	case SignedInteger:
-		val, err := parseInteger(token.Text, 10)
-		if err != nil {
-			panic("lexer.ParseInteger() - Failed to parse signed integer")
-		}
-		return val
-
+		return parseInteger(token.Text, 10)
 	default:
-		panic("lexer.ParseInteger() - Invalid token kind")
+		return core.Integer{}, fmt.Errorf("invalid integer token")
 	}
 }
 

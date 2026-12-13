@@ -24,25 +24,33 @@ func (a *analyzer) VisitBool(_ *ast.Bool) ExprInfo {
 func (a *analyzer) VisitNumber(n *ast.Number) ExprInfo {
 	switch n.Token.Kind {
 	case lexer.BinaryInteger, lexer.HexInteger, lexer.UnsignedInteger:
-		value := lexer.ParseInteger(n.Token).Raw()
+		value, err := lexer.ParseIntegerChecked(n.Token)
+		if err != nil {
+			a.Error(n, "integer literal is out of range")
+			value = core.Unsigned(false, 0)
+		}
 
 		return ExprInfo{
 			Type: &types.Integer{
 				Negative: false,
 				Unsigned: true,
-				Value:    value,
+				Value:    value.Raw(),
 			},
 			CompTime: true,
 		}
 
 	case lexer.SignedInteger:
-		value := lexer.ParseInteger(n.Token).Raw()
+		value, err := lexer.ParseIntegerChecked(n.Token)
+		if err != nil {
+			a.Error(n, "integer literal is out of range")
+			value = core.Unsigned(false, 0)
+		}
 
 		return ExprInfo{
 			Type: &types.Integer{
 				Negative: false,
 				Unsigned: false,
-				Value:    value,
+				Value:    value.Raw(),
 			},
 			CompTime: true,
 		}
@@ -244,6 +252,8 @@ func (a *analyzer) VisitStructInitializerUnion(s *ast.StructInitializer, typ *ty
 		compTime = compTime && value.CompTime
 	}
 
+	complete := true
+
 	for _, field := range cas.Fields {
 		has := false
 
@@ -256,6 +266,7 @@ func (a *analyzer) VisitStructInitializerUnion(s *ast.StructInitializer, typ *ty
 
 		if !has {
 			a.Error(s.Type, "union initializer is missing field '%s' on '%s::%s'", field.Name, typ, cas.Name)
+			complete = false
 		}
 	}
 
@@ -263,7 +274,7 @@ func (a *analyzer) VisitStructInitializerUnion(s *ast.StructInitializer, typ *ty
 		Type:     typ,
 		Node:     node,
 		Symbol:   symbols.UnionCase,
-		CompTime: compTime,
+		CompTime: compTime && complete,
 	}
 }
 
@@ -427,7 +438,7 @@ func (a *analyzer) VisitTupleInitializer(t *ast.TupleInitializer) ExprInfo {
 
 func (a *analyzer) VisitSizeOf(s *ast.SizeOf) ExprInfo {
 	typ := a.ResolveAndAnalyzeType(s.Type)
-	if typ == types.Invalid {
+	if typ == types.Invalid || isUnresolvedGeneric(typ) {
 		return ExprInfo{Type: types.Invalid}
 	}
 	if types.IsNonValue(typ) {
@@ -442,7 +453,7 @@ func (a *analyzer) VisitSizeOf(s *ast.SizeOf) ExprInfo {
 
 func (a *analyzer) VisitAlignOf(e *ast.AlignOf) ExprInfo {
 	typ := a.ResolveAndAnalyzeType(e.Type)
-	if typ == types.Invalid {
+	if typ == types.Invalid || isUnresolvedGeneric(typ) {
 		return ExprInfo{Type: types.Invalid}
 	}
 	if types.IsNonValue(typ) {
@@ -457,7 +468,7 @@ func (a *analyzer) VisitAlignOf(e *ast.AlignOf) ExprInfo {
 
 func (a *analyzer) VisitOffsetOf(o *ast.OffsetOf) ExprInfo {
 	typ := a.ResolveAndAnalyzeType(o.Type)
-	if typ == types.Invalid {
+	if typ == types.Invalid || isUnresolvedGeneric(typ) {
 		return ExprInfo{Type: types.Invalid}
 	}
 	if types.IsNonValue(typ) {
@@ -491,11 +502,29 @@ func (a *analyzer) VisitOffsetOf(o *ast.OffsetOf) ExprInfo {
 }
 
 func (a *analyzer) VisitTypeOf(t *ast.TypeOf) ExprInfo {
-	a.ResolveAndAnalyzeType(t.Type)
+	typ := a.ResolveAndAnalyzeType(t.Type)
+	if typ == types.Invalid || isUnresolvedGeneric(typ) {
+		return ExprInfo{Type: types.Invalid}
+	}
 
 	return ExprInfo{
 		Type:     &types.Reference{Pointee: a.typeInfoType},
 		CompTime: true,
+	}
+}
+
+func isUnresolvedGeneric(typ types.Type) bool {
+	switch t := typ.(type) {
+	case *types.Struct:
+		return len(t.TypeParams) > 0
+	case *types.Union:
+		return len(t.TypeParams) > 0
+	case *types.Interface:
+		return len(t.TypeParams) > 0
+	case *types.Alias:
+		return len(t.TypeParams) > 0
+	default:
+		return false
 	}
 }
 
@@ -1033,8 +1062,8 @@ func (a *analyzer) VisitIndex(i *ast.Index) ExprInfo {
 			return a.Error(i.Index, "tuples can only be indexed by literal integers")
 		}
 
-		index := lexer.ParseInteger(num.Token)
-		if index.Negative() {
+		index, err := lexer.ParseIntegerChecked(num.Token)
+		if err != nil || index.Negative() {
 			return a.Error(i.Index, "invalid tuple index '%s'", num.Token.Text)
 		}
 
@@ -1169,9 +1198,18 @@ func (a *analyzer) VisitMember(m *ast.Member) (v ExprInfo) {
 			a.ErrorRange(ast.SliceRange(m.TypeArgs), "tuple field '%s' cannot have type arguments", m.Name.Token.Text)
 		}
 
-		num, err := strconv.ParseUint(m.Name.Token.Text[1:], 10, 64)
+		name := m.Name.Token.Text
+		if name == "" {
+			// The member name is still being typed, so the leaf has no range.
+			return a.Error(m, "invalid tuple field name")
+		}
+		if name[0] != '_' {
+			return a.Error(m.Name, "invalid tuple field name '%s'", name)
+		}
+
+		num, err := strconv.ParseUint(name[1:], 10, 64)
 		if err != nil {
-			return a.Error(m.Name, "invalid tuple field name '%s'", m.Name.Token.Text)
+			return a.Error(m.Name, "invalid tuple field name '%s'", name)
 		}
 
 		if num < uint64(len(t.Types)) {

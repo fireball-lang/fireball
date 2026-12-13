@@ -64,7 +64,10 @@ func (p *parser) parseBlock() (b *ast.Block, recoverId int) {
 
 		var stmt ast.Stmt
 		stmt, recoverId = p.parseStmt()
-		b.Stmts = append(b.Stmts, stmt)
+
+		if !core.IsNil(stmt) {
+			b.Stmts = append(b.Stmts, stmt)
+		}
 
 		p.popRecoverPoint()
 
