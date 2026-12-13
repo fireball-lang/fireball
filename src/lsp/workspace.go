@@ -279,5 +279,35 @@ func (s *Server) getWorkspaceForProjectConfig(path string) *Workspace {
 		}
 	}
 
+	// A newly created project config does not belong to a known project yet. Reload
+	// the workspace that contains it so project discovery can pick it up.
+	for _, workspace := range s.getWorkspaces() {
+		if core.IsFilepathInside(workspace.path, path) {
+			return workspace
+		}
+	}
+
 	return nil
+}
+
+// workspacesForPath returns every workspace whose root contains path.
+func (s *Server) workspacesForPath(path string) []*Workspace {
+	var workspaces []*Workspace
+
+	for _, workspace := range s.getWorkspaces() {
+		if core.IsFilepathInside(workspace.path, path) {
+			workspaces = append(workspaces, workspace)
+		}
+	}
+
+	return workspaces
+}
+
+// reloadWorkspacesForPath reloads every workspace containing path. It is used
+// for structural changes (directories, project configs), where re-walking the
+// file system is the only reliable way to rebuild projects and modules.
+func (s *Server) reloadWorkspacesForPath(ctx context.Context, path string) {
+	for _, workspace := range s.workspacesForPath(path) {
+		workspace.reload(s, ctx)
+	}
 }

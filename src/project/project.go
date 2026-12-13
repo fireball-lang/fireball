@@ -64,6 +64,12 @@ func (p *Project) AddFile(fullPath string) *File {
 		return nil
 	}
 
+	for _, file := range p.Files {
+		if file.Path == fullPath {
+			return file
+		}
+	}
+
 	file := newFile(p, fullPath)
 	p.Files = append(p.Files, file)
 

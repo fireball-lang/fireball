@@ -10,6 +10,7 @@ import (
 	"fireball/project"
 	"iter"
 	"log/slog"
+	"os"
 	"path"
 	"slices"
 	"sync"
@@ -77,6 +78,12 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 		s.fullSemanticTokens = fullSemanticTokens
 	}
 
+	s.nativeWatcher = NewNativeWatcher(s.Logger)
+	s.nativeWatcher.Create = s.DidCreateFiles
+	s.nativeWatcher.Delete = s.DidDeleteFiles
+
+	s.info(ctx, "Using native OS file watchers")
+
 	var filters []protocol.FileOperationFilter
 
 	if params.Capabilities.Workspace != nil && params.Capabilities.Workspace.FileOperations != nil {
@@ -101,18 +108,9 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 					},
 				},
 			}
+
+			s.info(ctx, "Using LSP file operation notifications")
 		}
-
-		s.info(ctx, "Using LSP file operation notifications")
-	} else {
-		filters = []protocol.FileOperationFilter{}
-
-		s.nativeWatcher = NewNativeWatcher(s.Logger)
-
-		s.nativeWatcher.Create = s.DidCreateFiles
-		s.nativeWatcher.Delete = s.DidDeleteFiles
-
-		s.info(ctx, "Using native OS file watchers")
 	}
 
 	if folders, ok := params.WorkspaceFolders.Get(); ok {
@@ -275,11 +273,16 @@ func (s *Server) DidCreateFiles(ctx context.Context, params *protocol.CreateFile
 	})
 
 	for _, fileCreate := range params.Files {
-		if path.Ext(fileCreate.URI) != ".fb" {
+		fullPath := uri.URI(fileCreate.URI).FsPath()
+
+		if path.Ext(fullPath) != ".fb" {
+			if info, err := os.Stat(fullPath); err == nil && info.IsDir() {
+				s.reloadWorkspacesForPath(ctx, fullPath)
+			}
+
 			continue
 		}
 
-		fullPath := uri.URI(fileCreate.URI).FsPath()
 		proj := s.getProject(fullPath)
 
 		if proj == nil {
@@ -307,14 +310,28 @@ func (s *Server) DidCreateFiles(ctx context.Context, params *protocol.CreateFile
 func (s *Server) DidRenameFiles(ctx context.Context, params *protocol.RenameFilesParams) error {
 	var deleted []protocol.FileDelete
 	var created []protocol.FileCreate
+	var reloadPaths []string
 
 	for _, file := range params.Files {
-		deleted = append(deleted, protocol.FileDelete{URI: file.OldURI})
-		created = append(created, protocol.FileCreate{URI: file.NewURI})
+		oldPath := uri.URI(file.OldURI).FsPath()
+		newPath := uri.URI(file.NewURI).FsPath()
+
+		if path.Ext(oldPath) == ".fb" && path.Ext(newPath) == ".fb" {
+			deleted = append(deleted, protocol.FileDelete{URI: file.OldURI})
+			created = append(created, protocol.FileCreate{URI: file.NewURI})
+
+			continue
+		}
+
+		reloadPaths = append(reloadPaths, oldPath, newPath)
 	}
 
 	_ = s.DidDeleteFiles(ctx, &protocol.DeleteFilesParams{Files: deleted})
 	_ = s.DidCreateFiles(ctx, &protocol.CreateFilesParams{Files: created})
+
+	for _, reloadPath := range reloadPaths {
+		s.reloadWorkspacesForPath(ctx, reloadPath)
+	}
 
 	return nil
 }
@@ -368,7 +385,6 @@ func (s *Server) DidDeleteFiles(ctx context.Context, params *protocol.DeleteFile
 
 		s.parseAndPublish(ctx, workspace, func() []*project.File {
 			if !proj.RemoveFile(fullPath) {
-				s.warn(ctx, "Failed to remove file from project: '%s'", fileDelete.URI)
 				return nil
 			}
 
