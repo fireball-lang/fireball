@@ -112,8 +112,17 @@ type LineEntry struct {
 	Column uint32
 }
 
+type Function struct {
+	Symbol *Symbol
+
+	Name string
+	File string
+	Line uint32
+}
+
 type Unit struct {
 	Producer string
+	File     string
 
-	File string
+	Functions []Function
 }

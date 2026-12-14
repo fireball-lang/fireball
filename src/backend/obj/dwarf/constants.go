@@ -33,6 +33,9 @@ const (
 	AttrLanguage      Attr = 0x13
 	AttrProducer      Attr = 0x25
 	AttrRanges        Attr = 0x55
+	AttrDeclFile      Attr = 0x3a
+	AttrDeclLine      Attr = 0x3b
+	AttrExternal      Attr = 0x3f
 	AttrType          Attr = 0x49
 	AttrLocation      Attr = 0x02
 	AttrByteSize      Attr = 0x0b

@@ -130,6 +130,19 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 
 		b.asm = prevAsm
 	}
+
+	// Debug
+	if ref := fun.Meta(); ref.Valid() && fun.Flags&ir.Declare == 0 {
+		meta := fun.Module.GetMeta(ref).(*ir.SubprogramMeta)
+		file := fun.Module.GetMeta(meta.File).(*ir.FileMeta)
+
+		b.file.Unit.Functions = append(b.file.Unit.Functions, obj.Function{
+			Symbol: symbol,
+			Name:   meta.Name,
+			File:   file.Path,
+			Line:   meta.Line,
+		})
+	}
 }
 
 func (b *backend) CreateBlockLabels(fun *ir.Function) {

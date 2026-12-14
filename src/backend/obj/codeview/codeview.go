@@ -7,7 +7,7 @@ import (
 )
 
 type funcDebug struct {
-	sym   *obj.Symbol
+	fn    *obj.Function
 	lines []obj.LineEntry // Offsets are relative to sym.Value
 }
 
@@ -20,11 +20,18 @@ func Emit(f *obj.File) {
 	defer core.Scope()()
 
 	// Group functions by code section
-	secFuncs := make(map[*obj.Section][]*obj.Symbol)
+	secFuncs := make(map[*obj.Section][]*obj.Function)
 	var orderedSecs []*obj.Section
 
-	for _, sym := range f.Symbols {
-		if sym.Kind != obj.SymFunction || sym.Section == nil || sym.Section.Kind != obj.SecText || sym.Size == 0 {
+	for i := 0; i < len(f.Unit.Functions); i++ {
+		fn := &f.Unit.Functions[i]
+
+		sym := fn.Symbol
+		if sym == nil || sym.Section == nil || sym.Section.Kind != obj.SecText || sym.Size == 0 {
+			continue
+		}
+
+		if sym.Value+sym.Size > uint64(len(sym.Section.Data)) {
 			continue
 		}
 
@@ -32,7 +39,7 @@ func Emit(f *obj.File) {
 			orderedSecs = append(orderedSecs, sym.Section)
 		}
 
-		secFuncs[sym.Section] = append(secFuncs[sym.Section], sym)
+		secFuncs[sym.Section] = append(secFuncs[sym.Section], fn)
 	}
 
 	if len(orderedSecs) == 0 {
@@ -44,19 +51,19 @@ func Emit(f *obj.File) {
 	comdatFuncs := make(map[*obj.Section][]funcDebug)
 
 	for _, sec := range orderedSecs {
-		syms := secFuncs[sec]
+		funcs := secFuncs[sec]
 
-		slices.SortFunc(syms, func(a, b *obj.Symbol) int {
-			if a.Value < b.Value {
+		slices.SortFunc(funcs, func(a, b *obj.Function) int {
+			if a.Symbol.Value < b.Symbol.Value {
 				return -1
 			}
-			if a.Value > b.Value {
+			if a.Symbol.Value > b.Symbol.Value {
 				return 1
 			}
 			return 0
 		})
 
-		collected := sliceFunctionLines(sec, syms)
+		collected := sliceFunctionLines(sec, funcs)
 
 		if sec.Deduplicate {
 			comdatSections = append(comdatSections, sec)
@@ -80,15 +87,15 @@ func Emit(f *obj.File) {
 	}
 }
 
-func sliceFunctionLines(sec *obj.Section, syms []*obj.Symbol) []funcDebug {
-	result := make([]funcDebug, len(syms))
+func sliceFunctionLines(sec *obj.Section, funcs []*obj.Function) []funcDebug {
+	result := make([]funcDebug, len(funcs))
 	lineIdx := 0
 	lines := sec.Lines
 
-	for i, sym := range syms {
-		result[i].sym = sym
-		fnStart := sym.Value
-		fnEnd := sym.Value + sym.Size
+	for i, fn := range funcs {
+		result[i].fn = fn
+		fnStart := fn.Symbol.Value
+		fnEnd := fnStart + fn.Symbol.Size
 
 		for lineIdx < len(lines) && lines[lineIdx].Offset < fnStart {
 			lineIdx++
@@ -138,7 +145,7 @@ func emitDebugS(f *obj.File, unit *obj.Unit, funcs []funcDebug, associative *obj
 	}
 
 	for _, fn := range funcs {
-		writeProc(&sb, symSub, fn.sym)
+		writeProc(&sb, symSub, fn.fn)
 	}
 
 	sb.endSubsection(symSub)
@@ -191,12 +198,18 @@ func writeCompile3(sb *sectionBuilder, producer string) {
 	sb.endRecord(rec)
 }
 
-func writeProc(sb *sectionBuilder, symSubLenOff int, sym *obj.Symbol) {
+func writeProc(sb *sectionBuilder, symSubLenOff int, fn *obj.Function) {
 	symPayloadStart := symSubLenOff + 4
+	sym := fn.Symbol
 
 	kind := sGProc32
 	if sym.Scope == obj.ScopeLocal {
 		kind = sLProc32
+	}
+
+	name := fn.Name
+	if name == "" {
+		name = sym.Name
 	}
 
 	rec := sb.beginRecord(kind)
@@ -211,7 +224,7 @@ func writeProc(sb *sectionBuilder, symSubLenOff int, sym *obj.Symbol) {
 	sb.relocSecRel32(sym)    // CodeOffset
 	sb.relocSecIdx(sym)      // Segment
 	sb.u8(0)                 // Flags
-	sb.str(sym.Name)
+	sb.str(name)
 	sb.endRecord(rec)
 
 	endRec := sb.beginRecord(sEnd)
@@ -262,13 +275,14 @@ func writeStringAndChecksumTables(sb *sectionBuilder, funcs []funcDebug) map[str
 }
 
 func writeFuncLines(sb *sectionBuilder, fn funcDebug, fileOffsets map[string]uint32) {
+	sym := fn.fn.Symbol
 	lineSub := sb.beginSubsection(debugSLines)
 
 	// LineFragmentHeader (12 bytes)
-	sb.relocSecRel32(fn.sym)    // RelocOffset
-	sb.relocSecIdx(fn.sym)      // RelocSegment
-	sb.u16(cvLinesHaveColumns)  // Flags
-	sb.u32(uint32(fn.sym.Size)) // CodeSize
+	sb.relocSecRel32(sym)      // RelocOffset
+	sb.relocSecIdx(sym)        // RelocSegment
+	sb.u16(cvLinesHaveColumns) // Flags
+	sb.u32(uint32(sym.Size))   // CodeSize
 
 	// Group contiguous lines by source file into LineBlockFragmentHeader blocks
 	i := 0

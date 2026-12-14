@@ -6,8 +6,10 @@ import (
 )
 
 const (
-	abbrevCompileUnitSingle = 1
-	abbrevCompileUnitRanges = 2
+	abbrevCompileUnitSingle  = 1
+	abbrevCompileUnitRanges  = 2
+	abbrevSubprogram         = 3
+	abbrevSubprogramExternal = 4
 )
 
 type abbrevAttr struct {
@@ -25,11 +27,13 @@ func Emit(f *obj.File) {
 
 	// Find code sections
 	var codeSecs []*obj.Section
+	codeSecSet := make(map[*obj.Section]struct{})
 	hasLines := false
 
 	for _, sec := range f.Sections {
 		if sec.Kind == obj.SecText && len(sec.Data) > 0 {
 			codeSecs = append(codeSecs, sec)
+			codeSecSet[sec] = struct{}{}
 
 			if len(sec.Lines) > 0 {
 				hasLines = true
@@ -37,7 +41,13 @@ func Emit(f *obj.File) {
 		}
 	}
 
-	if len(codeSecs) == 0 || !hasLines {
+	if len(codeSecs) == 0 {
+		return
+	}
+
+	// Collect functions
+	funcs := collectFunctions(f.Unit, codeSecSet)
+	if !hasLines && len(funcs) == 0 {
 		return
 	}
 
@@ -48,7 +58,7 @@ func Emit(f *obj.File) {
 	}
 
 	// Encode abbreviations
-	abbrevSym := encodeAbbrevs(f)
+	abbrevSym := encodeAbbrevs(f, len(funcs) > 0)
 
 	// Encode lines
 	lineSym := encodeLines(f, codeSecs, files, fileIndex)
@@ -61,7 +71,31 @@ func Emit(f *obj.File) {
 	}
 
 	// Encode info
-	encodeInfo(f, abbrevSym, lineSym, rangesSym, codeSecs, files[0])
+	encodeInfo(f, abbrevSym, lineSym, rangesSym, codeSecs, funcs, fileIndex, files[0])
+}
+
+func collectFunctions(u *obj.Unit, codeSecSet map[*obj.Section]struct{}) []*obj.Function {
+	var funcs []*obj.Function
+
+	for i := 0; i < len(u.Functions); i++ {
+		fn := &u.Functions[i]
+
+		sym := fn.Symbol
+		if sym == nil || sym.Section == nil || sym.Size == 0 {
+			continue
+		}
+		if _, ok := codeSecSet[sym.Section]; !ok {
+			continue
+		}
+
+		if sym.Value+sym.Size > uint64(len(sym.Section.Data)) {
+			continue
+		}
+
+		funcs = append(funcs, fn)
+	}
+
+	return funcs
 }
 
 func buildFileTable(u *obj.Unit, codeSecs []*obj.Section) (files []string, index map[string]uint32) {
@@ -91,10 +125,10 @@ func buildFileTable(u *obj.Unit, codeSecs []*obj.Section) (files []string, index
 	return
 }
 
-func encodeAbbrevs(f *obj.File) *obj.Symbol {
+func encodeAbbrevs(f *obj.File, hasFuncs bool) *obj.Symbol {
 	var sb sectionBuilder
 
-	writeAbbrev(&sb, abbrevCompileUnitSingle, TagCompileUnit, false,
+	writeAbbrev(&sb, abbrevCompileUnitSingle, TagCompileUnit, hasFuncs,
 		abbrevAttr{AttrProducer, FormString},
 		abbrevAttr{AttrLanguage, FormData2},
 		abbrevAttr{AttrName, FormString},
@@ -103,13 +137,32 @@ func encodeAbbrevs(f *obj.File) *obj.Symbol {
 		abbrevAttr{AttrHighPC, FormData8},
 	)
 
-	writeAbbrev(&sb, abbrevCompileUnitRanges, TagCompileUnit, false,
+	writeAbbrev(&sb, abbrevCompileUnitRanges, TagCompileUnit, hasFuncs,
 		abbrevAttr{AttrProducer, FormString},
 		abbrevAttr{AttrLanguage, FormData2},
 		abbrevAttr{AttrName, FormString},
 		abbrevAttr{AttrStmtList, FormSecOffset},
 		abbrevAttr{AttrRanges, FormSecOffset},
 	)
+
+	if hasFuncs {
+		writeAbbrev(&sb, abbrevSubprogram, TagSubprogram, false,
+			abbrevAttr{AttrName, FormString},
+			abbrevAttr{AttrDeclFile, FormData2},
+			abbrevAttr{AttrDeclLine, FormData4},
+			abbrevAttr{AttrLowPC, FormAddr},
+			abbrevAttr{AttrHighPC, FormData8},
+		)
+
+		writeAbbrev(&sb, abbrevSubprogramExternal, TagSubprogram, false,
+			abbrevAttr{AttrName, FormString},
+			abbrevAttr{AttrDeclFile, FormData2},
+			abbrevAttr{AttrDeclLine, FormData4},
+			abbrevAttr{AttrLowPC, FormAddr},
+			abbrevAttr{AttrHighPC, FormData8},
+			abbrevAttr{AttrExternal, FormFlagPresent},
+		)
+	}
 
 	sb.u8(0)
 
@@ -135,7 +188,7 @@ func writeAbbrev(sb *sectionBuilder, code uint64, tag Tag, hasChildren bool, att
 	sb.u8(0)
 }
 
-func encodeInfo(f *obj.File, abbrevSym, lineSym, rangesSym *obj.Symbol, codeSecs []*obj.Section, mainFile string) {
+func encodeInfo(f *obj.File, abbrevSym, lineSym, rangesSym *obj.Symbol, codeSecs []*obj.Section, funcs []*obj.Function, fileIndex map[string]uint32, mainFile string) {
 	var sb sectionBuilder
 
 	// Compilation Unit Header
@@ -164,6 +217,30 @@ func encodeInfo(f *obj.File, abbrevSym, lineSym, rangesSym *obj.Symbol, codeSecs
 		sb.u64(uint64(len(codeSecs[0].Data))) // DW_AT_high_pc (byte length)
 	} else {
 		sb.relocSecRel32(rangesSym) // DW_AT_ranges
+	}
+
+	// Child DIEs: DW_TAG_subprogram
+	if len(funcs) > 0 {
+		for _, fn := range funcs {
+			if fn.Symbol.Scope == obj.ScopeGlobal {
+				sb.uleb(abbrevSubprogramExternal)
+			} else {
+				sb.uleb(abbrevSubprogram)
+			}
+
+			name := fn.Name
+			if name == "" {
+				name = fn.Symbol.Name
+			}
+
+			sb.str(name)
+			sb.u16(uint16(fileIndex[fn.File]))
+			sb.u32(fn.Line)
+			sb.relocAbs64(fn.Symbol) // DW_AT_low_pc
+			sb.u64(fn.Symbol.Size)   // DW_AT_high_pc (byte length)
+		}
+
+		sb.u8(0) // End of DW_TAG_compile_unit children
 	}
 
 	sb.patchU32(unitLenOff, uint32(sb.offset()-unitLenOff-4))
