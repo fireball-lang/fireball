@@ -21,10 +21,17 @@ type encoder struct {
 	symbols      []*obj.Symbol
 	labelSymbols map[uint32]*obj.Symbol
 
+	unwinds     []obj.UnwindOp
+	unwindRead  int
+	unwindWrite int
+	unwindStart int
+	activeSym   *obj.Symbol
+	unwindInfos []obj.UnwindInfo
+
 	lines []obj.LineEntry
 }
 
-func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[uint32]*obj.Symbol, lines []obj.LineEntry) ([]uint8, []obj.Relocation, []obj.LineEntry) {
+func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[uint32]*obj.Symbol, unwinds []obj.UnwindOp, lines []obj.LineEntry) ([]uint8, []obj.Relocation, []obj.UnwindInfo, []obj.LineEntry) {
 	defer core.Scope()()
 
 	// Encode
@@ -36,6 +43,8 @@ func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[
 		symbols:      symbols,
 		labelSymbols: labelSymbols,
 
+		unwinds: unwinds,
+
 		lines: lines,
 	}
 
@@ -43,10 +52,14 @@ func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[
 		inst := &instructions[i]
 
 		if inst.Flags&FlagDeleted != 0 {
+			for e.unwindRead < len(e.unwinds) && e.unwinds[e.unwindRead].Offset == uint32(i) {
+				e.unwindRead++
+			}
+
 			continue
 		}
 
-		e.Encode(inst)
+		e.Encode(i, inst)
 	}
 
 	// Resolve branch fixups
@@ -74,10 +87,10 @@ func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[
 		}
 	}
 
-	return e.bytes, e.relocations, lines[:n]
+	return e.bytes, e.relocations, e.unwindInfos, lines[:n]
 }
 
-func (a *encoder) Encode(inst *Instruction) {
+func (a *encoder) Encode(index int, inst *Instruction) {
 	switch inst.Op {
 	case OcLabel:
 		lbl := a.getLabel(inst.Args[0])
@@ -87,6 +100,11 @@ func (a *encoder) Encode(inst *Instruction) {
 
 		if lbl.symbol != nil {
 			lbl.symbol.Value = uint64(currentOffset)
+
+			if lbl.symbol.Kind == obj.SymFunction {
+				a.activeSym = lbl.symbol
+				a.unwindStart = a.unwindWrite
+			}
 		}
 
 	case OcAlign:
@@ -100,6 +118,17 @@ func (a *encoder) Encode(inst *Instruction) {
 		sym := a.symbols[inst.Args[0].SymbolID-1]
 		sym.Size = uint64(len(a.bytes)) - sym.Value
 
+		var ops []obj.UnwindOp
+		if a.unwindWrite > a.unwindStart {
+			ops = a.unwinds[a.unwindStart:a.unwindWrite]
+		}
+
+		a.unwindInfos = append(a.unwindInfos, obj.UnwindInfo{
+			Symbol: sym,
+			Ops:    ops,
+		})
+		a.activeSym = nil
+
 	default:
 		if inst.LineId != 0 {
 			if offset := &a.lines[inst.LineId-1].Offset; *offset == math.MaxUint64 {
@@ -108,6 +137,19 @@ func (a *encoder) Encode(inst *Instruction) {
 		}
 
 		a.encodeInstruction(inst)
+
+		if a.unwindRead < len(a.unwinds) && a.unwinds[a.unwindRead].Offset == uint32(index) {
+			postOffset := uint32(uint64(len(a.bytes)) - a.activeSym.Value)
+
+			for a.unwindRead < len(a.unwinds) && a.unwinds[a.unwindRead].Offset == uint32(index) {
+				op := a.unwinds[a.unwindRead]
+				op.Offset = postOffset
+				a.unwinds[a.unwindWrite] = op
+
+				a.unwindRead++
+				a.unwindWrite++
+			}
+		}
 	}
 }
 

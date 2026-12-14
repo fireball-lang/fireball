@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	grpCOMDAT = 0x1
+	grpCOMDAT      = 0x1
+	shtX8664Unwind = 0x70000001
 )
 
 type section struct {
@@ -124,6 +125,9 @@ func (w *writer) CollectSections() error {
 			flags = uint64(elf.SHF_ALLOC | elf.SHF_WRITE)
 		case obj.SecReadOnly:
 			flags = uint64(elf.SHF_ALLOC)
+			if name == ".eh_frame" {
+				shType = shtX8664Unwind
+			}
 		case obj.SecBSS:
 			shType = uint32(elf.SHT_NOBITS)
 			flags = uint64(elf.SHF_ALLOC | elf.SHF_WRITE)
@@ -131,6 +135,10 @@ func (w *writer) CollectSections() error {
 			// SHT_PROGBITS with flags = 0 (non-allocatable debug metadata)
 		default:
 			return fmt.Errorf("elf.writer.CollectSections() - unknown section kind: %v", sec.Kind)
+		}
+
+		if sec.Associative != nil && sec.Associative.Deduplicate {
+			flags |= uint64(elf.SHF_GROUP)
 		}
 
 		var groupSec *section
@@ -187,6 +195,22 @@ func (w *writer) CollectSections() error {
 				target:  sec,
 			}
 		}
+	}
+
+	for _, sec := range w.file.Sections {
+		if sec.Associative == nil || !sec.Associative.Deduplicate {
+			continue
+		}
+
+		group, ok := w.groups[sec.Associative]
+		if !ok {
+			return fmt.Errorf("elf.writer.CollectSections() - section %q associates with non-deduplicated section %q", sec.Name, sec.Associative.Name)
+		}
+
+		var idxBytes [4]byte
+		w.order.PutUint32(idxBytes[:], w.sectionMap[sec])
+		group.section.data = append(group.section.data, idxBytes[:]...)
+		group.section.header.Size = uint64(len(group.section.data))
 	}
 
 	return nil
@@ -420,8 +444,13 @@ func (w *writer) BuildRelocations() error {
 			}
 		}
 
+		groupTarget := sec
+		if sec.Associative != nil {
+			groupTarget = sec.Associative
+		}
+
 		flags := uint64(elf.SHF_INFO_LINK)
-		if sec.Deduplicate {
+		if groupTarget.Deduplicate {
 			flags |= uint64(elf.SHF_GROUP)
 		}
 
@@ -443,8 +472,8 @@ func (w *writer) BuildRelocations() error {
 		w.sections = append(w.sections, relaSec)
 
 		// Include the .rela section in the group payload
-		if sec.Deduplicate {
-			group := w.groups[sec]
+		if groupTarget.Deduplicate {
+			group := w.groups[groupTarget]
 
 			var idxBytes [4]byte
 			w.order.PutUint32(idxBytes[:], relaSecIdx)

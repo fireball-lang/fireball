@@ -35,6 +35,7 @@ const (
 	RelocPC32
 	RelocSecRel32
 	RelocSecIdx
+	RelocRVA32
 )
 
 type Arch uint8
@@ -88,7 +89,8 @@ type File struct {
 	Sections []*Section
 	Symbols  []*Symbol
 
-	Unit *Unit
+	Unwind []UnwindInfo
+	Unit   *Unit
 }
 
 func (f *File) AddSection(section *Section) *Section {
@@ -100,6 +102,29 @@ func (f *File) AddSymbol(symbol *Symbol) *Symbol {
 	f.Symbols = append(f.Symbols, symbol)
 	symbol.ID = uint32(len(f.Symbols))
 	return symbol
+}
+
+// Unwind
+
+type UnwindOpKind uint8
+
+const (
+	UnwindPushReg UnwindOpKind = 1 + iota
+	UnwindSetFrame
+	UnwindAllocStack
+	UnwindSaveReg
+)
+
+type UnwindOp struct {
+	Offset uint32 // Byte offset from Symbol.Value after the instruction completes
+	Kind   UnwindOpKind
+	Reg    uint8
+	Value  uint32
+}
+
+type UnwindInfo struct {
+	Symbol *Symbol
+	Ops    []UnwindOp
 }
 
 // Debug

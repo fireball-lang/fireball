@@ -18,6 +18,8 @@ type Emitter struct {
 	lines  []obj.LineEntry
 	lineId uint32
 
+	unwinds []obj.UnwindOp
+
 	Flags Flags
 }
 
@@ -39,6 +41,8 @@ func (e *Emitter) Reset() {
 
 	e.lines = nil
 	e.lineId = 0
+
+	e.unwinds = nil
 
 	e.Flags = 0
 }
@@ -70,6 +74,44 @@ func (e *Emitter) SetLocation(file string, line, column uint32) {
 		e.lines = append(e.lines, entry)
 		e.lineId = uint32(len(e.lines))
 	}
+}
+
+// Unwind
+
+func (e *Emitter) UnwindPush(reg Operand) {
+	reg.Assert(OpReg)
+	e.recordUnwind(obj.UnwindPushReg, uint8(reg.Reg), 0)
+}
+
+func (e *Emitter) UnwindSetFrame(reg Operand, offset uint32) {
+	reg.Assert(OpReg)
+	e.recordUnwind(obj.UnwindSetFrame, uint8(reg.Reg), offset)
+}
+
+func (e *Emitter) UnwindAlloc(size uint32) {
+	e.recordUnwind(obj.UnwindAllocStack, 0, size)
+}
+
+func (e *Emitter) UnwindSave(reg Operand, offset uint32) {
+	reg.Assert(OpReg)
+	e.recordUnwind(obj.UnwindSaveReg, uint8(reg.Reg), offset)
+}
+
+func (e *Emitter) recordUnwind(kind obj.UnwindOpKind, reg uint8, value uint32) {
+	if len(e.instructions) == 0 {
+		panic("asm.Emitter: unwind directive emitted with no preceding instruction")
+	}
+
+	e.unwinds = append(e.unwinds, obj.UnwindOp{
+		Offset: uint32(len(e.instructions) - 1),
+		Kind:   kind,
+		Reg:    reg,
+		Value:  value,
+	})
+}
+
+func (e *Emitter) Unwinds() []obj.UnwindOp {
+	return e.unwinds
 }
 
 // Labels & Alignment

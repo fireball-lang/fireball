@@ -89,10 +89,18 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 
 	// Prologue
 	b.asm.Push(asm.RBP)
-	b.asm.Mov(asm.RBP, asm.RSP)
+	b.asm.UnwindPush(asm.RBP)
+
+	if strings.Contains(b.module.Triple, "windows") {
+		b.asm.Lea(asm.RBP, asm.RegDisp(asm.RSP, 0))
+	} else {
+		b.asm.Mov(asm.RBP, asm.RSP)
+	}
+	b.asm.UnwindSetFrame(asm.RBP, 0)
 
 	if frameSize > 0 {
 		b.asm.Sub(asm.RSP, asm.Imm32(int32(frameSize)))
+		b.asm.UnwindAlloc(uint32(frameSize))
 	}
 
 	// Instructions
@@ -113,7 +121,13 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 
 	// Epilogue
 	b.asm.Bind(b.epilogue)
-	b.asm.Mov(asm.RSP, asm.RBP)
+
+	if strings.Contains(b.module.Triple, "windows") {
+		b.asm.Lea(asm.RSP, asm.RegDisp(asm.RBP, 0))
+	} else {
+		b.asm.Mov(asm.RSP, asm.RBP)
+	}
+
 	b.asm.Pop(asm.RBP)
 	b.asm.Ret()
 
@@ -123,10 +137,14 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 	if symbol.Section.Deduplicate {
 		instructions := b.asm.Instructions()
 		labelSymbols := b.asm.LabelSymbols()
+		unwinds := b.asm.Unwinds()
 		lines := b.asm.Lines()
 
 		asm.PeepholeOptimize(instructions, b.peepholePasses)
-		symbol.Section.Data, symbol.Section.Relocations, symbol.Section.Lines = asm.Encode(instructions, b.file.Symbols, labelSymbols, lines)
+
+		var unwind []obj.UnwindInfo
+		symbol.Section.Data, symbol.Section.Relocations, unwind, symbol.Section.Lines = asm.Encode(instructions, b.file.Symbols, labelSymbols, unwinds, lines)
+		b.file.Unwind = append(b.file.Unwind, unwind...)
 
 		b.asm = prevAsm
 	}

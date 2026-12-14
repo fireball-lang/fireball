@@ -105,10 +105,14 @@ func Generate(module *ir.Module, peepholePasses uint8) *obj.File {
 	// Finish
 	instructions := b.asm.Instructions()
 	labelSymbols := b.asm.LabelSymbols()
+	unwinds := b.asm.Unwinds()
 	lines := b.asm.Lines()
 
 	asm.PeepholeOptimize(instructions, b.peepholePasses)
-	b.text.Data, b.text.Relocations, b.text.Lines = asm.Encode(instructions, b.file.Symbols, labelSymbols, lines)
+
+	var unwind []obj.UnwindInfo
+	b.text.Data, b.text.Relocations, unwind, b.text.Lines = asm.Encode(instructions, b.file.Symbols, labelSymbols, unwinds, lines)
+	b.file.Unwind = append(b.file.Unwind, unwind...)
 
 	return b.file
 }

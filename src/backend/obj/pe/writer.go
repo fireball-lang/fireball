@@ -19,16 +19,17 @@ import (
 //goland:noinspection GoUnusedConst,GoSnakeCaseUsage
 const (
 	// AMD64 Relocation Types
-	imageRelAMD64Addr64  = 0x0001
-	imageRelAMD64Addr32  = 0x0002
-	imageRelAMD64Rel32   = 0x0004
-	imageRelAMD64Rel32_1 = 0x0005
-	imageRelAMD64Rel32_2 = 0x0006
-	imageRelAMD64Rel32_3 = 0x0007
-	imageRelAMD64Rel32_4 = 0x0008
-	imageRelAMD64Rel32_5 = 0x0009
-	imageRelAMD64Section = 0x000A
-	imageRelAMD64Secrel  = 0x000B
+	imageRelAMD64Addr64   = 0x0001
+	imageRelAMD64Addr32   = 0x0002
+	imageRelAMD64Addr32NB = 0x0003
+	imageRelAMD64Rel32    = 0x0004
+	imageRelAMD64Rel32_1  = 0x0005
+	imageRelAMD64Rel32_2  = 0x0006
+	imageRelAMD64Rel32_3  = 0x0007
+	imageRelAMD64Rel32_4  = 0x0008
+	imageRelAMD64Rel32_5  = 0x0009
+	imageRelAMD64Section  = 0x000A
+	imageRelAMD64Secrel   = 0x000B
 
 	// Section Characteristics
 	imageScnMemDiscardable = 0x02000000
@@ -370,6 +371,16 @@ func (w *writer) BakeAddendsAndBuildRelocations() error {
 
 			case obj.RelocAbs32, obj.RelocSigned32:
 				rType = imageRelAMD64Addr32
+
+				if r.Offset+4 > len(sec.data) {
+					return fmt.Errorf("pe.writer.BakeAddendsAndBuildRelocations() - relocation offset %d out of bounds for section %q (len %d)", r.Offset, sec.name, len(sec.data))
+				}
+
+				existing := int32(w.order.Uint32(sec.data[r.Offset : r.Offset+4]))
+				w.order.PutUint32(sec.data[r.Offset:r.Offset+4], uint32(existing+int32(r.Addend)))
+
+			case obj.RelocRVA32:
+				rType = imageRelAMD64Addr32NB
 
 				if r.Offset+4 > len(sec.data) {
 					return fmt.Errorf("pe.writer.BakeAddendsAndBuildRelocations() - relocation offset %d out of bounds for section %q (len %d)", r.Offset, sec.name, len(sec.data))
