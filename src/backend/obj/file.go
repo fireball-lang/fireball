@@ -137,12 +137,95 @@ type LineEntry struct {
 	Column uint32
 }
 
+type TypeKind uint8
+
+const (
+	TypeVoid TypeKind = iota
+	TypeBool
+	TypeUInt
+	TypeInt
+	TypeFloat
+	TypePointer
+	TypeArray
+	TypeEnum
+	TypeStruct
+	TypeFunc
+)
+
+type Type struct {
+	Name string
+	Kind TypeKind
+
+	Size  uint32
+	Align uint32
+
+	Element *Type
+	Len     uint64
+
+	Enumerators []Enumerator
+	Fields      []Field
+
+	Params  []*Type
+	Returns *Type
+}
+
+type Enumerator struct {
+	Name  string
+	Value int64
+}
+
+type Field struct {
+	Name   string
+	Type   *Type
+	Offset uint32
+}
+
+type LocKind uint8
+
+const (
+	LocNone LocKind = iota
+	LocReg
+	LocFrameOff
+	LocStackOff
+)
+
+type Location struct {
+	Kind   LocKind
+	Reg    uint8
+	Offset int64
+
+	Start uint64
+	End   uint64
+}
+
+type Scope struct {
+	Parent uint32 // 0 = function scope, otherwise 1-based index into Function.Scopes
+	Start  uint64
+	End    uint64
+}
+
+type Variable struct {
+	Name string
+	Type *Type
+
+	File string
+	Line uint32
+
+	ScopeID   uint32 // 0 = function scope, otherwise 1-based index into Function.Scopes
+	Locations []Location
+}
+
 type Function struct {
 	Symbol *Symbol
 
 	Name string
 	File string
 	Line uint32
+
+	ReturnType *Type
+	Params     []Variable
+	Locals     []Variable
+	Scopes     []Scope
 }
 
 type Unit struct {

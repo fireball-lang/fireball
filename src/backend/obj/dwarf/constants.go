@@ -13,14 +13,20 @@ const (
 type Tag uint64
 
 const (
-	TagCompileUnit Tag = 0x11
-	TagSubprogram  Tag = 0x2e
-	TagBaseType    Tag = 0x24
-	TagPointerType Tag = 0x0f
-	TagStructType  Tag = 0x13
-	TagMember      Tag = 0x0d
-	TagFormalParam Tag = 0x05
-	TagVariable    Tag = 0x34
+	TagCompileUnit    Tag = 0x11
+	TagSubprogram     Tag = 0x2e
+	TagBaseType       Tag = 0x24
+	TagPointerType    Tag = 0x0f
+	TagStructType     Tag = 0x13
+	TagMember         Tag = 0x0d
+	TagFormalParam    Tag = 0x05
+	TagVariable       Tag = 0x34
+	TagArrayType      Tag = 0x01
+	TagEnumType       Tag = 0x04
+	TagLexicalBlock   Tag = 0x0b
+	TagSubroutineType Tag = 0x15
+	TagSubrangeType   Tag = 0x21
+	TagEnumerator     Tag = 0x28
 )
 
 type Attr uint64
@@ -41,6 +47,9 @@ const (
 	AttrByteSize      Attr = 0x0b
 	AttrEncoding      Attr = 0x3e
 	AttrDataMemberLoc Attr = 0x38
+	AttrConstValue    Attr = 0x1c
+	AttrUpperBound    Attr = 0x2f
+	AttrFrameBase     Attr = 0x40
 )
 
 type Form uint64
@@ -75,4 +84,21 @@ const (
 const (
 	lneEndSequence uint8 = 0x01
 	lneSetAddress  uint8 = 0x02
+)
+
+// DWARF base type encodings (DW_ATE_*)
+const (
+	ateAddress  uint8 = 0x01
+	ateBoolean  uint8 = 0x02
+	ateFloat    uint8 = 0x04
+	ateSigned   uint8 = 0x05
+	ateUnsigned uint8 = 0x07
+)
+
+// DWARF expression opcodes (DW_OP_*)
+const (
+	opReg0  uint8 = 0x50
+	opBreg0 uint8 = 0x70
+	opRegx  uint8 = 0x90
+	opFbreg uint8 = 0x91
 )

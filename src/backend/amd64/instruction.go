@@ -1254,7 +1254,7 @@ func (b *backend) GenerateInstruction(inst ir.Instruction) {
 	// Debug instructions
 
 	case *ir.DbgDeclare:
-		// nop
+		b.asm.MarkDecl(inst.VariableRef.Value())
 
 	default:
 		panic("amd64.backend.GenerateInstruction() - Invalid instruction")

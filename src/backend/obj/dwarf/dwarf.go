@@ -1,15 +1,40 @@
 package dwarf
 
 import (
+	"cmp"
 	"fireball/backend/obj"
 	"fireball/core"
+	"slices"
 )
 
 const (
-	abbrevCompileUnitSingle  = 1
-	abbrevCompileUnitRanges  = 2
+	abbrevCompileUnitSingle = 1
+	abbrevCompileUnitRanges = 2
+
 	abbrevSubprogram         = 3
 	abbrevSubprogramExternal = 4
+
+	abbrevSubprogramRet         = 5
+	abbrevSubprogramExternalRet = 6
+
+	abbrevBaseType        = 7
+	abbrevPointerType     = 8
+	abbrevPointerTypeVoid = 9
+	abbrevArrayType       = 10
+	abbrevSubrange        = 11
+	abbrevStructType      = 12
+	abbrevMember          = 13
+	abbrevEnumType        = 14
+	abbrevEnumerator      = 15
+	abbrevSubroutineType  = 16
+	abbrevSubroutineRet   = 17
+	abbrevSubroutineParam = 18
+
+	abbrevFormalParam        = 19
+	abbrevVariable           = 20
+	abbrevLexBlock           = 21
+	abbrevFormalParamLocList = 22
+	abbrevVariableLocList    = 23
 )
 
 type abbrevAttr struct {
@@ -114,6 +139,15 @@ func buildFileTable(u *obj.Unit, codeSecs []*obj.Section) (files []string, index
 
 	add(u.File)
 
+	for _, fun := range u.Functions {
+		for _, param := range fun.Params {
+			add(param.File)
+		}
+		for _, local := range fun.Locals {
+			add(local.File)
+		}
+	}
+
 	for _, sec := range codeSecs {
 		for _, entry := range sec.Lines {
 			if entry.Line > 0 {
@@ -145,24 +179,121 @@ func encodeAbbrevs(f *obj.File, hasFuncs bool) *obj.Symbol {
 		abbrevAttr{AttrRanges, FormSecOffset},
 	)
 
-	if hasFuncs {
-		writeAbbrev(&sb, abbrevSubprogram, TagSubprogram, false,
-			abbrevAttr{AttrName, FormString},
-			abbrevAttr{AttrDeclFile, FormData2},
-			abbrevAttr{AttrDeclLine, FormData4},
-			abbrevAttr{AttrLowPC, FormAddr},
-			abbrevAttr{AttrHighPC, FormData8},
-		)
+	writeAbbrev(&sb, abbrevSubprogram, TagSubprogram, true,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+		abbrevAttr{AttrFrameBase, FormExprloc},
+	)
+	writeAbbrev(&sb, abbrevSubprogramExternal, TagSubprogram, true,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+		abbrevAttr{AttrFrameBase, FormExprloc},
+		abbrevAttr{AttrExternal, FormFlagPresent},
+	)
+	writeAbbrev(&sb, abbrevSubprogramRet, TagSubprogram, true,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+		abbrevAttr{AttrFrameBase, FormExprloc},
+		abbrevAttr{AttrType, FormRef4},
+	)
+	writeAbbrev(&sb, abbrevSubprogramExternalRet, TagSubprogram, true,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+		abbrevAttr{AttrFrameBase, FormExprloc},
+		abbrevAttr{AttrType, FormRef4},
+		abbrevAttr{AttrExternal, FormFlagPresent},
+	)
 
-		writeAbbrev(&sb, abbrevSubprogramExternal, TagSubprogram, false,
-			abbrevAttr{AttrName, FormString},
-			abbrevAttr{AttrDeclFile, FormData2},
-			abbrevAttr{AttrDeclLine, FormData4},
-			abbrevAttr{AttrLowPC, FormAddr},
-			abbrevAttr{AttrHighPC, FormData8},
-			abbrevAttr{AttrExternal, FormFlagPresent},
-		)
-	}
+	// Types
+	writeAbbrev(&sb, abbrevBaseType, TagBaseType, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrEncoding, FormData1},
+		abbrevAttr{AttrByteSize, FormData4},
+	)
+	writeAbbrev(&sb, abbrevPointerType, TagPointerType, false,
+		abbrevAttr{AttrByteSize, FormData4},
+		abbrevAttr{AttrType, FormRef4},
+	)
+	writeAbbrev(&sb, abbrevPointerTypeVoid, TagPointerType, false,
+		abbrevAttr{AttrByteSize, FormData4},
+	)
+	writeAbbrev(&sb, abbrevArrayType, TagArrayType, true,
+		abbrevAttr{AttrType, FormRef4},
+	)
+	writeAbbrev(&sb, abbrevSubrange, TagSubrangeType, false,
+		abbrevAttr{AttrUpperBound, FormData8},
+	)
+	writeAbbrev(&sb, abbrevStructType, TagStructType, true,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrByteSize, FormData4},
+	)
+	writeAbbrev(&sb, abbrevMember, TagMember, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrType, FormRef4},
+		abbrevAttr{AttrDataMemberLoc, FormData4},
+	)
+	writeAbbrev(&sb, abbrevEnumType, TagEnumType, true,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrByteSize, FormData4},
+		abbrevAttr{AttrType, FormRef4},
+	)
+	writeAbbrev(&sb, abbrevEnumerator, TagEnumerator, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrConstValue, FormSdata},
+	)
+	writeAbbrev(&sb, abbrevSubroutineType, TagSubroutineType, true)
+	writeAbbrev(&sb, abbrevSubroutineRet, TagSubroutineType, true,
+		abbrevAttr{AttrType, FormRef4},
+	)
+	writeAbbrev(&sb, abbrevSubroutineParam, TagFormalParam, false,
+		abbrevAttr{AttrType, FormRef4},
+	)
+
+	// Variables & Scopes
+	writeAbbrev(&sb, abbrevFormalParam, TagFormalParam, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrType, FormRef4},
+		abbrevAttr{AttrLocation, FormExprloc},
+	)
+	writeAbbrev(&sb, abbrevVariable, TagVariable, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrType, FormRef4},
+		abbrevAttr{AttrLocation, FormExprloc},
+	)
+	writeAbbrev(&sb, abbrevLexBlock, TagLexicalBlock, true,
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+	)
+	writeAbbrev(&sb, abbrevFormalParamLocList, TagFormalParam, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrType, FormRef4},
+		abbrevAttr{AttrLocation, FormSecOffset},
+	)
+	writeAbbrev(&sb, abbrevVariableLocList, TagVariable, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrType, FormRef4},
+		abbrevAttr{AttrLocation, FormSecOffset},
+	)
 
 	sb.u8(0)
 
@@ -220,11 +351,24 @@ func encodeInfo(f *obj.File, abbrevSym, lineSym, rangesSym *obj.Symbol, codeSecs
 	}
 
 	// Child DIEs: DW_TAG_subprogram
+	var locSB sectionBuilder
+	var locFixups []locFixup
+
 	if len(funcs) > 0 {
+		te := typeEmitter{sb: &sb, offsets: make(map[*obj.Type]uint32)}
+
 		for _, fn := range funcs {
-			if fn.Symbol.Scope == obj.ScopeGlobal {
+			hasRet := fn.ReturnType != nil
+			isGlobal := fn.Symbol.Scope == obj.ScopeGlobal
+
+			switch {
+			case isGlobal && hasRet:
+				sb.uleb(abbrevSubprogramExternalRet)
+			case isGlobal:
 				sb.uleb(abbrevSubprogramExternal)
-			} else {
+			case hasRet:
+				sb.uleb(abbrevSubprogramRet)
+			default:
 				sb.uleb(abbrevSubprogram)
 			}
 
@@ -237,14 +381,147 @@ func encodeInfo(f *obj.File, abbrevSym, lineSym, rangesSym *obj.Symbol, codeSecs
 			sb.u16(uint16(fileIndex[fn.File]))
 			sb.u32(fn.Line)
 			sb.relocAbs64(fn.Symbol) // DW_AT_low_pc
-			sb.u64(fn.Symbol.Size)   // DW_AT_high_pc (byte length)
+			sb.u64(fn.Symbol.Size)   // DW_AT_high_pc
+
+			// DW_AT_frame_base: DW_OP_reg6 (RBP on AMD64)
+			sb.uleb(1)
+			sb.u8(opReg0 + 6)
+
+			if hasRet {
+				te.ref(fn.ReturnType)
+			}
+
+			// Parameters
+			for _, p := range fn.Params {
+				emitVariable(&sb, &locSB, &locFixups, &te, fn.Symbol, abbrevFormalParam, abbrevFormalParamLocList, p, fileIndex)
+			}
+
+			// Locals, grouped by lexical scope and emitted in deterministic order.
+			scopeCount := len(fn.Scopes) + 1
+			children := make([][]uint32, scopeCount)
+			varsByScope := make([][]obj.Variable, scopeCount)
+
+			for _, v := range fn.Locals {
+				id := int(v.ScopeID)
+				if id < 0 || id >= scopeCount {
+					id = 0
+				}
+				varsByScope[id] = append(varsByScope[id], v)
+			}
+
+			for i, scope := range fn.Scopes {
+				parent := int(scope.Parent)
+				if parent < 0 || parent >= scopeCount {
+					parent = 0
+				}
+				children[parent] = append(children[parent], uint32(i+1))
+			}
+
+			for _, ids := range children {
+				slices.SortFunc(ids, func(a, b uint32) int {
+					sa, sb := fn.Scopes[a-1], fn.Scopes[b-1]
+					if c := cmp.Compare(sa.Start, sb.Start); c != 0 {
+						return c
+					}
+					if c := cmp.Compare(sa.End, sb.End); c != 0 {
+						return c
+					}
+					return cmp.Compare(a, b)
+				})
+			}
+
+			var emitScope func(id uint32)
+			emitScope = func(id uint32) {
+				for _, v := range varsByScope[id] {
+					emitVariable(&sb, &locSB, &locFixups, &te, fn.Symbol, abbrevVariable, abbrevVariableLocList, v, fileIndex)
+				}
+
+				for _, child := range children[id] {
+					scope := fn.Scopes[child-1]
+					sb.uleb(abbrevLexBlock)
+					sb.relocAbs64Addend(fn.Symbol, int64(scope.Start))
+					if scope.End > scope.Start {
+						sb.u64(scope.End - scope.Start)
+					} else {
+						sb.u64(0)
+					}
+
+					emitScope(child)
+					sb.u8(0) // end DW_TAG_lexical_block children
+				}
+			}
+
+			emitScope(0)
+			sb.u8(0) // end DW_TAG_subprogram children
 		}
 
-		sb.u8(0) // End of DW_TAG_compile_unit children
+		te.flush()
+		sb.u8(0) // end DW_TAG_compile_unit children
+	}
+
+	if len(locFixups) > 0 {
+		locSym := locSB.finish(f, ".debug_loc")
+
+		for _, fx := range locFixups {
+			sb.relocs = append(sb.relocs, obj.Relocation{
+				Target: locSym,
+				Kind:   obj.RelocSecRel32,
+				Offset: fx.off,
+				Addend: fx.addend,
+			})
+		}
 	}
 
 	sb.patchU32(unitLenOff, uint32(sb.offset()-unitLenOff-4))
 	sb.finish(f, ".debug_info")
+}
+
+type locFixup struct {
+	off    int
+	addend int64
+}
+
+func emitVariable(
+	sb *sectionBuilder,
+	locSB *sectionBuilder,
+	locFixups *[]locFixup,
+	te *typeEmitter,
+	fnSym *obj.Symbol,
+	inlineAbbrev uint64,
+	listAbbrev uint64,
+	v obj.Variable,
+	fileIndex map[string]uint32,
+) {
+	useList := needsLocList(v.Locations)
+	if useList {
+		sb.uleb(listAbbrev)
+	} else {
+		sb.uleb(inlineAbbrev)
+	}
+
+	sb.str(v.Name)
+	sb.u16(uint16(fileIndex[v.File]))
+	sb.u32(v.Line)
+	te.ref(v.Type)
+
+	if useList {
+		listOff := emitLocationList(locSB, fnSym, v.Locations)
+		*locFixups = append(*locFixups, locFixup{off: sb.offset(), addend: int64(listOff)})
+		sb.u32(0)
+	} else {
+		emitLocationExpr(sb, v.Locations)
+	}
+}
+
+func emitLocationExpr(sb *sectionBuilder, locs []obj.Location) {
+	if len(locs) == 0 {
+		sb.uleb(0)
+		return
+	}
+
+	expr := buildLocationExpr(locs[0])
+	sb.uleb(uint64(len(expr)))
+	sb.bytes(expr)
 }
 
 func encodeRanges(f *obj.File, codeSecs []*obj.Section) *obj.Symbol {
@@ -400,4 +677,69 @@ func ensureSectionSymbol(f *obj.File, sec *obj.Section) *obj.Symbol {
 		Scope:   obj.ScopeLocal,
 		Section: sec,
 	})
+}
+
+func needsLocList(locs []obj.Location) bool {
+	if len(locs) == 0 {
+		return false
+	}
+
+	if len(locs) > 1 {
+		return true
+	}
+
+	return locs[0].Start != 0 || locs[0].End != 0
+}
+
+func emitLocationList(locSB *sectionBuilder, fnSym *obj.Symbol, locs []obj.Location) uint32 {
+	offset := uint32(locSB.offset())
+
+	// Base address selection entry (relative to fnSym)
+	locSB.u64(^uint64(0))
+	locSB.relocAbs64(fnSym)
+
+	for _, loc := range locs {
+		if loc.End <= loc.Start {
+			continue
+		}
+
+		expr := buildLocationExpr(loc)
+		locSB.u64(loc.Start)
+		locSB.u64(loc.End)
+		locSB.u16(uint16(len(expr)))
+		locSB.bytes(expr)
+	}
+
+	// End-of-list marker
+	locSB.u64(0)
+	locSB.u64(0)
+
+	return offset
+}
+
+func buildLocationExpr(loc obj.Location) []byte {
+	var expr sectionBuilder
+
+	switch loc.Kind {
+	case obj.LocFrameOff:
+		expr.u8(opFbreg)
+		expr.sleb(loc.Offset)
+
+	case obj.LocStackOff:
+		expr.u8(opBreg0 + 7) // RSP = DWARF reg 7 on AMD64
+		expr.sleb(loc.Offset)
+
+	case obj.LocReg:
+		if loc.Reg < 32 {
+			expr.u8(opReg0 + loc.Reg)
+		} else {
+			expr.u8(opRegx)
+			expr.uleb(uint64(loc.Reg))
+		}
+
+	default:
+		panic("backend.obj.dwarf.buildLocationExpr() - Invalid location kind")
+	}
+
+	return expr.buf
 }

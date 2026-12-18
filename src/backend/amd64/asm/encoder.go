@@ -12,6 +12,11 @@ type branchFixup struct {
 	target Label
 }
 
+type ScopeRange struct {
+	Start uint64
+	End   uint64
+}
+
 type encoder struct {
 	bytes       []uint8
 	relocations []obj.Relocation
@@ -29,9 +34,16 @@ type encoder struct {
 	unwindInfos []obj.UnwindInfo
 
 	lines []obj.LineEntry
+
+	scopes      []ScopeNode
+	scopeRanges map[*obj.Symbol][]ScopeRange
+
+	decls       []DeclMarker
+	declRead    int
+	declOffsets map[*obj.Symbol]map[uint32]uint64
 }
 
-func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[uint32]*obj.Symbol, unwinds []obj.UnwindOp, lines []obj.LineEntry) ([]uint8, []obj.Relocation, []obj.UnwindInfo, []obj.LineEntry) {
+func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[uint32]*obj.Symbol, unwinds []obj.UnwindOp, lines []obj.LineEntry, scopes []ScopeNode, decls []DeclMarker) ([]uint8, []obj.Relocation, []obj.UnwindInfo, []obj.LineEntry, map[*obj.Symbol][]ScopeRange, map[*obj.Symbol]map[uint32]uint64) {
 	defer core.Scope()()
 
 	// Encode
@@ -46,6 +58,12 @@ func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[
 		unwinds: unwinds,
 
 		lines: lines,
+
+		scopes:      scopes,
+		scopeRanges: make(map[*obj.Symbol][]ScopeRange),
+
+		decls:       decls,
+		declOffsets: make(map[*obj.Symbol]map[uint32]uint64),
 	}
 
 	for i := range instructions {
@@ -87,7 +105,7 @@ func Encode(instructions []Instruction, symbols []*obj.Symbol, labelSymbols map[
 		}
 	}
 
-	return e.bytes, e.relocations, e.unwindInfos, lines[:n]
+	return e.bytes, e.relocations, e.unwindInfos, lines[:n], e.scopeRanges, e.declOffsets
 }
 
 func (a *encoder) Encode(index int, inst *Instruction) {
@@ -118,6 +136,8 @@ func (a *encoder) Encode(index int, inst *Instruction) {
 		sym := a.symbols[inst.Args[0].SymbolID-1]
 		sym.Size = uint64(len(a.bytes)) - sym.Value
 
+		a.consumeDecls(index, sym.Size)
+
 		var ops []obj.UnwindOp
 		if a.unwindWrite > a.unwindStart {
 			ops = a.unwinds[a.unwindStart:a.unwindWrite]
@@ -136,7 +156,13 @@ func (a *encoder) Encode(index int, inst *Instruction) {
 			}
 		}
 
+		if a.activeSym != nil {
+			a.consumeDecls(index, uint64(len(a.bytes))-a.activeSym.Value)
+		}
+
+		start := uint64(len(a.bytes))
 		a.encodeInstruction(inst)
+		end := uint64(len(a.bytes))
 
 		if a.unwindRead < len(a.unwinds) && a.unwinds[a.unwindRead].Offset == uint32(index) {
 			postOffset := uint32(uint64(len(a.bytes)) - a.activeSym.Value)
@@ -150,6 +176,50 @@ func (a *encoder) Encode(index int, inst *Instruction) {
 				a.unwindWrite++
 			}
 		}
+
+		if a.activeSym != nil && inst.ScopeId != 0 {
+			relStart := start - a.activeSym.Value
+			relEnd := end - a.activeSym.Value
+
+			ranges := a.scopeRanges[a.activeSym]
+			if ranges == nil {
+				ranges = make([]ScopeRange, len(a.scopes))
+				a.scopeRanges[a.activeSym] = ranges
+			}
+
+			for id := inst.ScopeId; id != 0; id = a.scopes[id-1].Parent {
+				r := &ranges[id-1]
+
+				if r.Start == 0 && r.End == 0 {
+					r.Start = relStart
+					r.End = relEnd
+				} else {
+					if relStart < r.Start {
+						r.Start = relStart
+					}
+					if relEnd > r.End {
+						r.End = relEnd
+					}
+				}
+			}
+		}
+	}
+}
+
+func (a *encoder) consumeDecls(index int, offset uint64) {
+	if a.activeSym == nil {
+		return
+	}
+
+	for a.declRead < len(a.decls) && a.decls[a.declRead].InstOffset <= uint32(index) {
+		m := a.declOffsets[a.activeSym]
+		if m == nil {
+			m = make(map[uint32]uint64)
+			a.declOffsets[a.activeSym] = m
+		}
+
+		m[a.decls[a.declRead].ID] = offset
+		a.declRead++
 	}
 }
 

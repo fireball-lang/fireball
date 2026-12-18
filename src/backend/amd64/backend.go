@@ -30,11 +30,21 @@ type backend struct {
 	layout      frameLayout
 	epilogue    asm.Label
 	blockLabels map[*ir.Block]asm.Label
+
+	types      map[ir.MetaRef]*obj.Type
+	scopeIDs   map[ir.MetaRef]uint32
+	pendingDbg []pendingFuncDebug
 }
 
 type frameLayout struct {
 	offsets map[ir.Value]int32
 	size    uint32
+}
+
+type pendingFuncDebug struct {
+	fun    *ir.Function
+	symbol *obj.Symbol
+	layout frameLayout
 }
 
 var intParamRegsSysV = []asm.Operand{asm.RDI, asm.RSI, asm.RDX, asm.RCX, asm.R8, asm.R9}
@@ -55,6 +65,8 @@ func Generate(module *ir.Module, peepholePasses uint8) *obj.File {
 		funSymbols:     make(map[*ir.Function]*obj.Symbol),
 		symbols:        make(map[string]*obj.Symbol),
 		asm:            asm.NewEmitter(),
+		types:          make(map[ir.MetaRef]*obj.Type),
+		scopeIDs:       make(map[ir.MetaRef]uint32),
 	}
 
 	switch b.module.Triple {
@@ -111,8 +123,17 @@ func Generate(module *ir.Module, peepholePasses uint8) *obj.File {
 	asm.PeepholeOptimize(instructions, b.peepholePasses)
 
 	var unwind []obj.UnwindInfo
-	b.text.Data, b.text.Relocations, unwind, b.text.Lines = asm.Encode(instructions, b.file.Symbols, labelSymbols, unwinds, lines)
+	var scopeRanges map[*obj.Symbol][]asm.ScopeRange
+	var symbolDeclOffsets map[*obj.Symbol]map[uint32]uint64
+
+	scopes := b.asm.Scopes()
+
+	b.text.Data, b.text.Relocations, unwind, b.text.Lines, scopeRanges, symbolDeclOffsets = asm.Encode(instructions, b.file.Symbols, labelSymbols, unwinds, lines, scopes, b.asm.Decls())
 	b.file.Unwind = append(b.file.Unwind, unwind...)
+
+	for _, p := range b.pendingDbg {
+		b.CollectFunctionDebug(p.fun, p.symbol, p.layout, scopes, scopeRanges[p.symbol], b.scopeIDs, symbolDeclOffsets[p.symbol])
+	}
 
 	return b.file
 }

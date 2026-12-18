@@ -55,6 +55,7 @@ func (c *Codegen) BeginFunc(f *ast.Func, typ *types.Func, fun *ir.Function) {
 
 	// Receiver
 	params := typ.Params
+	dbgParamI := uint32(1)
 
 	if f.Receiver != nil {
 		value := fun.ParamValues[paramI]
@@ -65,7 +66,8 @@ func (c *Codegen) BeginFunc(f *ast.Func, typ *types.Func, fun *ir.Function) {
 		ptr := c.Emitter.Alloca(ir.Pointer, 1)
 		ptr.SetName("param.self")
 
-		c.emitDbgDeclare("self", params[0], ptr, 0, f.Receiver)
+		c.emitDbgDeclare("self", params[0], ptr, dbgParamI, f.Receiver)
+		dbgParamI++
 
 		c.Emitter.Store(value, ptr)
 
@@ -85,7 +87,8 @@ func (c *Codegen) BeginFunc(f *ast.Func, typ *types.Func, fun *ir.Function) {
 		ptr := c.Emitter.Alloca(typ, 1)
 		ptr.SetName("param." + name)
 
-		c.emitDbgDeclare(name, param, ptr, uint32(i+1), f.Params[i])
+		c.emitDbgDeclare(name, param, ptr, dbgParamI, f.Params[i])
+		dbgParamI++
 
 		classes, _ := c.CallConv.Classify(c.Arch, param)
 

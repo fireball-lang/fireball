@@ -76,6 +76,17 @@ func (b *sectionBuilder) relocSecRel32(target *obj.Symbol) {
 	b.u32(0)
 }
 
+func (b *sectionBuilder) relocAbs64Addend(target *obj.Symbol, addend int64) {
+	b.relocs = append(b.relocs, obj.Relocation{
+		Target: target,
+		Kind:   obj.RelocAbs64,
+		Offset: len(b.buf),
+		Addend: addend,
+	})
+
+	b.u64(0)
+}
+
 func (b *sectionBuilder) finish(f *obj.File, name string) *obj.Symbol {
 	sec := f.AddSection(&obj.Section{
 		Name:        name,

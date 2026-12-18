@@ -433,10 +433,13 @@ func (e *Emitter) Alloca(typ Type, count uint32) Instruction {
 		return dummy
 	}
 
-	return e.emit(&Alloca{
+	alloca := &Alloca{
 		Typ:   typ,
 		Count: count,
-	})
+	}
+
+	e.block.AddLast(alloca)
+	return alloca
 }
 
 func (e *Emitter) Load(typ Type, pointer Value) Instruction {

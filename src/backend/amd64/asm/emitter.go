@@ -10,6 +10,15 @@ type Label struct {
 	symbol *obj.Symbol
 }
 
+type ScopeNode struct {
+	Parent uint32
+}
+
+type DeclMarker struct {
+	InstOffset uint32
+	ID         uint32
+}
+
 type Emitter struct {
 	instructions []Instruction
 	nextLabelID  uint32
@@ -18,7 +27,12 @@ type Emitter struct {
 	lines  []obj.LineEntry
 	lineId uint32
 
+	scopes  []ScopeNode
+	scopeId uint32
+
 	unwinds []obj.UnwindOp
+
+	decls []DeclMarker
 
 	Flags Flags
 }
@@ -42,7 +56,12 @@ func (e *Emitter) Reset() {
 	e.lines = nil
 	e.lineId = 0
 
+	e.scopes = nil
+	e.scopeId = 0
+
 	e.unwinds = nil
+
+	e.decls = nil
 
 	e.Flags = 0
 }
@@ -75,6 +94,19 @@ func (e *Emitter) SetLocation(file string, line, column uint32) {
 		e.lineId = uint32(len(e.lines))
 	}
 }
+
+// Scopes
+
+func (e *Emitter) RegisterScope(parent uint32) uint32 {
+	e.scopes = append(e.scopes, ScopeNode{Parent: parent})
+	return uint32(len(e.scopes))
+}
+
+func (e *Emitter) SetScope(id uint32) {
+	e.scopeId = id
+}
+
+func (e *Emitter) Scopes() []ScopeNode { return e.scopes }
 
 // Unwind
 
@@ -114,6 +146,17 @@ func (e *Emitter) Unwinds() []obj.UnwindOp {
 	return e.unwinds
 }
 
+// Decls
+
+func (e *Emitter) MarkDecl(id uint32) {
+	e.decls = append(e.decls, DeclMarker{
+		InstOffset: uint32(len(e.instructions)),
+		ID:         id,
+	})
+}
+
+func (e *Emitter) Decls() []DeclMarker { return e.decls }
+
 // Labels & Alignment
 
 func (e *Emitter) Label(symbol *obj.Symbol) Label {
@@ -130,6 +173,7 @@ func (e *Emitter) Label(symbol *obj.Symbol) Label {
 func (e *Emitter) Bind(l Label) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      OcLabel,
+		ScopeId: e.scopeId,
 		LineId:  e.lineId,
 		NumArgs: 1,
 		Args:    [3]Operand{{Kind: OpLabel, Val: int64(l.id)}},
@@ -139,6 +183,7 @@ func (e *Emitter) Bind(l Label) {
 func (e *Emitter) Align(align int) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      OcAlign,
+		ScopeId: e.scopeId,
 		LineId:  e.lineId,
 		NumArgs: 1,
 		Args:    [3]Operand{{Kind: OpImm, Val: int64(align)}},
@@ -148,6 +193,7 @@ func (e *Emitter) Align(align int) {
 func (e *Emitter) EndFunction(symbol *obj.Symbol) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      OcFuncEnd,
+		ScopeId: e.scopeId,
 		LineId:  e.lineId,
 		NumArgs: 1,
 		Args:    [3]Operand{{Kind: OpSym, SymbolID: symbol.ID}},
@@ -531,15 +577,17 @@ func (e *Emitter) Call(callee Operand) {
 
 func (e *Emitter) Ret() {
 	e.instructions = append(e.instructions, Instruction{
-		Op:     OcRet,
-		LineId: e.lineId,
+		Op:      OcRet,
+		ScopeId: e.scopeId,
+		LineId:  e.lineId,
 	})
 }
 
 func (e *Emitter) Ud() {
 	e.instructions = append(e.instructions, Instruction{
-		Op:     OcUd,
-		LineId: e.lineId,
+		Op:      OcUd,
+		ScopeId: e.scopeId,
+		LineId:  e.lineId,
 	})
 }
 
@@ -639,29 +687,33 @@ func (e *Emitter) Setg(dst Operand) {
 
 func (e *Emitter) Cqo() {
 	e.instructions = append(e.instructions, Instruction{
-		Op:     OcCqo,
-		LineId: e.lineId,
+		Op:      OcCqo,
+		ScopeId: e.scopeId,
+		LineId:  e.lineId,
 	})
 }
 
 func (e *Emitter) Cdq() {
 	e.instructions = append(e.instructions, Instruction{
-		Op:     OcCdq,
-		LineId: e.lineId,
+		Op:      OcCdq,
+		ScopeId: e.scopeId,
+		LineId:  e.lineId,
 	})
 }
 
 func (e *Emitter) Syscall() {
 	e.instructions = append(e.instructions, Instruction{
-		Op:     OcSyscall,
-		LineId: e.lineId,
+		Op:      OcSyscall,
+		ScopeId: e.scopeId,
+		LineId:  e.lineId,
 	})
 }
 
 func (e *Emitter) Nop() {
 	e.instructions = append(e.instructions, Instruction{
-		Op:     OcNop,
-		LineId: e.lineId,
+		Op:      OcNop,
+		ScopeId: e.scopeId,
+		LineId:  e.lineId,
 	})
 }
 
@@ -921,6 +973,7 @@ func (e *Emitter) emit1(op Opcode, size uint8, arg0 Operand) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      op,
 		Flags:   e.Flags,
+		ScopeId: e.scopeId,
 		LineId:  e.lineId,
 		NumArgs: 1,
 		Args:    [3]Operand{arg0},
@@ -938,6 +991,7 @@ func (e *Emitter) emit2(op Opcode, size uint8, arg0, arg1 Operand) {
 	e.instructions = append(e.instructions, Instruction{
 		Op:      op,
 		Flags:   e.Flags,
+		ScopeId: e.scopeId,
 		LineId:  e.lineId,
 		NumArgs: 2,
 		Args:    [3]Operand{arg0, arg1},

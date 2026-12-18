@@ -59,23 +59,30 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 
 	// Setup emitter
 	symbol := b.funSymbols[fun]
+
 	prevAsm := b.asm
+	prevScopeIDs := b.scopeIDs
 
 	if symbol.Section.Deduplicate {
 		b.asm = asm.NewEmitter()
+		b.scopeIDs = make(map[ir.MetaRef]uint32)
 	} else {
 		b.asm.Align(16)
 	}
 
 	// Start function
 	var file string
+	var funcScope uint32
 
 	if ref := fun.Meta(); ref.Valid() {
 		meta := fun.Module.GetMeta(ref).(*ir.SubprogramMeta)
 		file = fun.Module.GetMeta(meta.File).(*ir.FileMeta).Path
 
+		funcScope = b.getScopeID(fun.Module, ref)
+		b.asm.SetScope(funcScope)
 		b.asm.SetLocation(file, meta.Line, 0)
 	} else {
+		b.asm.SetScope(0)
 		b.asm.SetLocation("", 0, 0)
 	}
 
@@ -112,6 +119,8 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 		for inst := range block.Instructions() {
 			if ref := inst.Meta(); file != "" && ref.Valid() {
 				meta := fun.Module.GetMeta(ref).(*ir.LocationMeta)
+
+				b.asm.SetScope(b.getScopeID(fun.Module, meta.Scope))
 				b.asm.SetLocation(file, meta.Line, meta.Column)
 			}
 
@@ -120,6 +129,7 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 	}
 
 	// Epilogue
+	b.asm.SetScope(funcScope)
 	b.asm.Bind(b.epilogue)
 
 	if strings.Contains(b.module.Triple, "windows") {
@@ -143,22 +153,23 @@ func (b *backend) GenerateFunction(fun *ir.Function) {
 		asm.PeepholeOptimize(instructions, b.peepholePasses)
 
 		var unwind []obj.UnwindInfo
-		symbol.Section.Data, symbol.Section.Relocations, unwind, symbol.Section.Lines = asm.Encode(instructions, b.file.Symbols, labelSymbols, unwinds, lines)
+		var scopeRanges map[*obj.Symbol][]asm.ScopeRange
+		var symbolDeclOffsets map[*obj.Symbol]map[uint32]uint64
+
+		scopes := b.asm.Scopes()
+
+		symbol.Section.Data, symbol.Section.Relocations, unwind, symbol.Section.Lines, scopeRanges, symbolDeclOffsets = asm.Encode(instructions, b.file.Symbols, labelSymbols, unwinds, lines, scopes, b.asm.Decls())
 		b.file.Unwind = append(b.file.Unwind, unwind...)
 
+		b.CollectFunctionDebug(fun, symbol, b.layout, scopes, scopeRanges[symbol], b.scopeIDs, symbolDeclOffsets[symbol])
+
+		b.scopeIDs = prevScopeIDs
 		b.asm = prevAsm
-	}
-
-	// Debug
-	if ref := fun.Meta(); ref.Valid() && fun.Flags&ir.Declare == 0 {
-		meta := fun.Module.GetMeta(ref).(*ir.SubprogramMeta)
-		file := fun.Module.GetMeta(meta.File).(*ir.FileMeta)
-
-		b.file.Unit.Functions = append(b.file.Unit.Functions, obj.Function{
-			Symbol: symbol,
-			Name:   meta.Name,
-			File:   file.Path,
-			Line:   meta.Line,
+	} else {
+		b.pendingDbg = append(b.pendingDbg, pendingFuncDebug{
+			fun:    fun,
+			symbol: symbol,
+			layout: b.layout,
 		})
 	}
 }
