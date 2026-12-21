@@ -35,6 +35,11 @@ const (
 	abbrevLexBlock           = 21
 	abbrevFormalParamLocList = 22
 	abbrevVariableLocList    = 23
+
+	abbrevSubprogramNoChildren            = 24
+	abbrevSubprogramExternalNoChildren    = 25
+	abbrevSubprogramRetNoChildren         = 26
+	abbrevSubprogramExternalRetNoChildren = 27
 )
 
 type abbrevAttr struct {
@@ -216,6 +221,45 @@ func encodeAbbrevs(f *obj.File, hasFuncs bool) *obj.Symbol {
 		abbrevAttr{AttrExternal, FormFlagPresent},
 	)
 
+	// Subprograms without children use separate abbreviations so they do not
+	// falsely advertise DW_CHILDREN_yes followed by an immediate NULL child.
+	writeAbbrev(&sb, abbrevSubprogramNoChildren, TagSubprogram, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+		abbrevAttr{AttrFrameBase, FormExprloc},
+	)
+	writeAbbrev(&sb, abbrevSubprogramExternalNoChildren, TagSubprogram, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+		abbrevAttr{AttrFrameBase, FormExprloc},
+		abbrevAttr{AttrExternal, FormFlagPresent},
+	)
+	writeAbbrev(&sb, abbrevSubprogramRetNoChildren, TagSubprogram, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+		abbrevAttr{AttrFrameBase, FormExprloc},
+		abbrevAttr{AttrType, FormRef4},
+	)
+	writeAbbrev(&sb, abbrevSubprogramExternalRetNoChildren, TagSubprogram, false,
+		abbrevAttr{AttrName, FormString},
+		abbrevAttr{AttrDeclFile, FormData2},
+		abbrevAttr{AttrDeclLine, FormData4},
+		abbrevAttr{AttrLowPC, FormAddr},
+		abbrevAttr{AttrHighPC, FormData8},
+		abbrevAttr{AttrFrameBase, FormExprloc},
+		abbrevAttr{AttrType, FormRef4},
+		abbrevAttr{AttrExternal, FormFlagPresent},
+	)
+
 	// Types
 	writeAbbrev(&sb, abbrevBaseType, TagBaseType, false,
 		abbrevAttr{AttrName, FormString},
@@ -360,16 +404,25 @@ func encodeInfo(f *obj.File, abbrevSym, lineSym, rangesSym *obj.Symbol, codeSecs
 		for _, fn := range funcs {
 			hasRet := fn.ReturnType != nil
 			isGlobal := fn.Symbol.Scope == obj.ScopeGlobal
+			hasChildren := len(fn.Params) > 0 || len(fn.Locals) > 0
 
 			switch {
-			case isGlobal && hasRet:
+			case isGlobal && hasRet && hasChildren:
 				sb.uleb(abbrevSubprogramExternalRet)
-			case isGlobal:
+			case isGlobal && hasChildren:
 				sb.uleb(abbrevSubprogramExternal)
-			case hasRet:
+			case hasRet && hasChildren:
 				sb.uleb(abbrevSubprogramRet)
-			default:
+			case hasChildren:
 				sb.uleb(abbrevSubprogram)
+			case isGlobal && hasRet:
+				sb.uleb(abbrevSubprogramExternalRetNoChildren)
+			case isGlobal:
+				sb.uleb(abbrevSubprogramExternalNoChildren)
+			case hasRet:
+				sb.uleb(abbrevSubprogramRetNoChildren)
+			default:
+				sb.uleb(abbrevSubprogramNoChildren)
 			}
 
 			name := fn.Name
@@ -451,8 +504,10 @@ func encodeInfo(f *obj.File, abbrevSym, lineSym, rangesSym *obj.Symbol, codeSecs
 				}
 			}
 
-			emitScope(0)
-			sb.u8(0) // end DW_TAG_subprogram children
+			if hasChildren {
+				emitScope(0)
+				sb.u8(0) // end DW_TAG_subprogram children
+			}
 		}
 
 		te.flush()

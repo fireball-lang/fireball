@@ -17,8 +17,17 @@ type Context struct {
 	Files map[*ast.File]*FileData
 }
 
+type DerivedImpl struct {
+	Impl    *ast.Impl
+	Target  DeriveTarget
+	Deriver Deriver
+	Invalid bool
+}
+
 type FileData struct {
 	Symbols []symbols.Symbol
+
+	DerivedImpls []DerivedImpl
 
 	ExprInfos map[ast.Node]ExprInfo
 

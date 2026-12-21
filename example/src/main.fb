@@ -1,5 +1,6 @@
 mod example;
 
+import example::math::{Point};
 import example::c::{printf};
 
 
@@ -34,6 +35,11 @@ func main() {
 	for (var item in ITEMS) {
         printf("%s: %d\n".ptr, item.name.ptr, item.value);
     }
+
+    var p1 = Point::new(1, 2);
+    var p2 = Point::new(2, 1);
+
+    if (p1 == p2) printf("Points are equal\n".ptr);
 }
 
 

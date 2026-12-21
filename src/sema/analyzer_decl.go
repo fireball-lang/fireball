@@ -27,6 +27,7 @@ var structAllowedAttributes = []reflect.Type{
 	reflect.TypeFor[ast.Repr](),
 	reflect.TypeFor[ast.Cfg](),
 	reflect.TypeFor[ast.Deprecated](),
+	reflect.TypeFor[ast.Derive](),
 }
 
 var fieldAllowedAttributes = []reflect.Type{
@@ -72,6 +73,7 @@ func (a *analyzer) VisitStruct(s *ast.Struct) {
 var enumAllowedAttributes = []reflect.Type{
 	reflect.TypeFor[ast.Cfg](),
 	reflect.TypeFor[ast.Deprecated](),
+	reflect.TypeFor[ast.Derive](),
 }
 
 func (a *analyzer) VisitEnum(e *ast.Enum) {
@@ -120,6 +122,7 @@ func (a *analyzer) VisitEnum(e *ast.Enum) {
 var unionAllowedAttributes = []reflect.Type{
 	reflect.TypeFor[ast.Cfg](),
 	reflect.TypeFor[ast.Deprecated](),
+	reflect.TypeFor[ast.Derive](),
 }
 
 func (a *analyzer) VisitUnion(u *ast.Union) {

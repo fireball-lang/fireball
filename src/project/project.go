@@ -106,12 +106,20 @@ func (p *Project) Resolve(ctx *sema.Context, depMap map[Dependency]*Project) {
 	for _, file := range p.Files {
 		file.resolve(ctx, root)
 	}
+
+	for _, file := range p.Files {
+		file.resolveDerives(ctx, root)
+	}
 }
 
 func (p *Project) Analyze(ctx *sema.Context, depMap map[Dependency]*Project) {
 	defer core.Scope()()
 
 	root := p.GetRootScope(depMap)
+
+	for _, file := range p.Files {
+		file.buildDerives(ctx)
+	}
 
 	for _, file := range p.Files {
 		file.analyze(ctx, root)

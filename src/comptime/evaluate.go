@@ -55,6 +55,21 @@ func (e *Evaluator) EvaluateFile(file *ast.File) {
 			}
 		}
 	}
+
+	if data := e.ctx.Files[file]; data != nil {
+		for i := range data.DerivedImpls {
+			entry := &data.DerivedImpls[i]
+			if entry.Invalid {
+				continue
+			}
+
+			for _, method := range entry.Impl.Methods {
+				if !core.IsNil(method.Body) {
+					e.evaluateStmt(method.Body)
+				}
+			}
+		}
+	}
 }
 
 // Stmt

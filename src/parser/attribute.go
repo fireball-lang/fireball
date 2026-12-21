@@ -84,6 +84,8 @@ func (p *parser) parseAttribute() (ast.Attribute, int) {
 		return p.parseCfg()
 	case "deprecated":
 		return p.parseDeprecated()
+	case "derive":
+		return p.parseDerive()
 
 	default:
 		b := &ast.BadAttribute{}
@@ -359,7 +361,7 @@ func (p *parser) parseDeprecated() (d *ast.Deprecated, recoverId int) {
 
 	recoverId = -1
 
-	// 'deprecated
+	// 'deprecated'
 	if recoverId = p.expect(lexer.Identifier, "expected 'deprecated'"); recoverId >= 0 {
 		return
 	}
@@ -380,6 +382,38 @@ func (p *parser) parseDeprecated() (d *ast.Deprecated, recoverId int) {
 		if recoverId = p.expect(lexer.RightParen, "expected ')' after deprecated message"); recoverId >= 0 {
 			return
 		}
+	}
+
+	return
+}
+
+func (p *parser) parseDerive() (d *ast.Derive, recoverId int) {
+	d = &ast.Derive{}
+	d.Range_.Start = p.current.Range.Start
+	defer func() {
+		d.Range_.End = p.previous.Range.End
+	}()
+
+	recoverId = -1
+
+	// 'derive'
+	if recoverId = p.expect(lexer.Identifier, "expected 'derive'"); recoverId >= 0 {
+		return
+	}
+
+	// '('
+	if recoverId = p.expect(lexer.LeftParen, "expected '(' before interfaces"); recoverId >= 0 {
+		return
+	}
+
+	// Interfaces
+	if d.Interfaces, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightParen, p.parseLeaf); recoverId >= 0 {
+		return
+	}
+
+	// ')'
+	if recoverId = p.expect(lexer.RightParen, "expected ')' after interfaces"); recoverId >= 0 {
+		return
 	}
 
 	return

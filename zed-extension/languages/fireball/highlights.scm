@@ -159,6 +159,8 @@
 (intrinsic_attribute kind: [ "syscall" "memcpy" "memmove" "memset" "volatile_read" "volatile_write" ] @attribute)
 (cfg_attribute "cfg" @attribute)
 (deprecated_attribute "deprecated" @attribute)
+(derive_attribute "derive" @attribute)
+(derive_attribute interface: (identifier) @type)
 
 (option_cfg name: (identifier) @attribute)
 (call_cfg name: (identifier) @attribute)

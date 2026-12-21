@@ -128,5 +128,11 @@ func (hi *highlighter) VisitTypeParams(params []*ast.TypeParam) {
 }
 
 func (hi *highlighter) VisitDecl(decl ast.Decl) {
+	if derive := ast.GetAttribute[*ast.Derive](decl); derive != nil {
+		for _, in := range derive.Interfaces {
+			hi.Add(in, interfaceKind, 0)
+		}
+	}
+
 	ast.VisitDecl(hi, decl)
 }

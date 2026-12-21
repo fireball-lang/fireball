@@ -178,6 +178,26 @@ func (d *Deprecated) Children() iter.Seq[Node] {
 
 func (d *Deprecated) _isAttribute() {}
 
+// Derive
+
+type Derive struct {
+	baseNode
+
+	Interfaces []*Leaf
+}
+
+func (d *Derive) Children() iter.Seq[Node] {
+	return func(yield func(Node) bool) {
+		for _, in := range d.Interfaces {
+			if !yield(in) {
+				return
+			}
+		}
+	}
+}
+
+func (d *Derive) _isAttribute() {}
+
 // Bad
 
 type BadAttribute struct {

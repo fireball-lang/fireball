@@ -92,6 +92,18 @@ func Analyze(ctx *Context, file *ast.File, root symbols.Scope, topLevelModule, p
 		ast.VisitDecl(&a, decl)
 	}
 
+	// Derived implementations
+
+	for i := range a.sema.DerivedImpls {
+		entry := &a.sema.DerivedImpls[i]
+
+		if entry.Invalid {
+			continue
+		}
+
+		a.VisitImpl(entry.Impl)
+	}
+
 	// Cleanup
 
 	for range 4 {

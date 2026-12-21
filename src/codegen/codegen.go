@@ -184,6 +184,23 @@ func (c *Codegen) Declarations(file *ast.File) {
 			}
 		}
 	}
+
+	for i := range c.Sema.DerivedImpls {
+		entry := &c.Sema.DerivedImpls[i]
+		decl := entry.Impl
+
+		var in *types.Interface
+		if decl.Interface != nil {
+			in, _ = c.Sema.NodeTypes[decl.Interface].(*types.Interface)
+		}
+
+		for _, f := range decl.Methods {
+			if !c.HasTypeParams(f) {
+				typ := c.Sema.NodeTypes[f].(*types.Func)
+				c.CreateFunction(f, typ, false, in)
+			}
+		}
+	}
 }
 
 func (c *Codegen) VTables(file *ast.File) {
@@ -205,6 +222,25 @@ func (c *Codegen) VTables(file *ast.File) {
 
 				c.CreateVTable(typ, in, false)
 			}
+		}
+	}
+
+	for i := range c.Sema.DerivedImpls {
+		entry := &c.Sema.DerivedImpls[i]
+		decl := entry.Impl
+
+		if decl.Interface != nil && len(decl.TypeParams) == 0 {
+			in := c.Sema.NodeTypes[decl.Interface].(*types.Interface)
+
+			var typ types.Type
+
+			if p, ok := decl.Type.(*ast.PrimitiveType); ok {
+				typ = types.GetPrimitive(p.Kind)
+			} else {
+				typ = c.Sema.NodeTypes[decl.Type]
+			}
+
+			c.CreateVTable(typ, in, false)
 		}
 	}
 }
@@ -290,6 +326,25 @@ func (c *Codegen) Definitions(file *ast.File) {
 				fun := c.GetFunction(decl, typ, nil)
 
 				c.VisitFunc(decl, typ, fun)
+			}
+		}
+	}
+
+	for i := range c.Sema.DerivedImpls {
+		entry := &c.Sema.DerivedImpls[i]
+		decl := entry.Impl
+
+		var in *types.Interface
+		if decl.Interface != nil {
+			in, _ = c.Sema.NodeTypes[decl.Interface].(*types.Interface)
+		}
+
+		for _, f := range decl.Methods {
+			if !c.HasTypeParams(f) {
+				typ := c.Sema.NodeTypes[f].(*types.Func)
+				fun := c.GetFunction(f, typ, in)
+
+				c.VisitFunc(f, typ, fun)
 			}
 		}
 	}

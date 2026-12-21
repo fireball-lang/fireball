@@ -645,6 +645,11 @@ func (c *completions) AttributeContext() bool {
 
 	case "cfg":
 		c.cfgAttributeValues(args)
+
+	case "derive":
+		for _, value := range []string{"Eq"} {
+			c.addAttributeValue(value, value)
+		}
 	}
 
 	return true
@@ -664,6 +669,7 @@ func (c *completions) attributeNames() {
 		{"repr", "repr($1)"},
 		{"cfg", "cfg($1)"},
 		{"deprecated", ""},
+		{"derive", "derive($1)"},
 	}
 
 	for _, attribute := range attributes {

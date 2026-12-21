@@ -1,0 +1,107 @@
+mod tests::derive_eq;
+
+#[derive(Eq)]
+struct Point {
+    x: i32,
+    y: bool,
+}
+
+#[derive(Eq)]
+struct Pair {
+    a: Point,
+    b: Point,
+}
+
+struct ManualEq {
+    id: i32,
+    ignored: i32,
+}
+
+var manualEqCalls: i32 = 0;
+
+impl ManualEq : Eq[ManualEq] {
+    pub func eq(self, rhs: ManualEq) bool {
+        manualEqCalls++;
+        return self.id == rhs.id;
+    }
+}
+
+#[derive(Eq)]
+struct WithManualEq {
+    value: ManualEq,
+}
+
+#[derive(Eq)]
+union Choice {
+    Empty;
+    Single { value: i32 };
+    Pair { a: i32, b: bool };
+}
+
+#[derive(Eq)]
+struct Box[T: Eq[T]] {
+    value: T,
+}
+
+func same[T: Eq[T]](a: T, b: T) bool {
+    return a == b;
+}
+
+#[test("derive eq: struct and nested struct")]
+func testDeriveStructEq() bool {
+    var a = Point { x: 1, y: true };
+    var b = Point { x: 1, y: true };
+    var c = Point { x: 2, y: true };
+
+    var p = Pair { a: a, b: b };
+    var q = Pair { a: b, b: a };
+    var r = Pair { a: a, b: c };
+
+    return a == b && a != c && p == q && p != r;
+}
+
+#[test("derive eq: manual eq field")]
+func testDeriveManualEqField() bool {
+    manualEqCalls = 0;
+
+    var a = WithManualEq { value: ManualEq { id: 10, ignored: 1 } };
+    var b = WithManualEq { value: ManualEq { id: 10, ignored: 99 } };
+    var c = WithManualEq { value: ManualEq { id: 11, ignored: 1 } };
+
+    return a == b && a != c && manualEqCalls == 2;
+}
+
+#[test("derive eq: tagged union")]
+func testDeriveUnionEq() bool {
+    var e1 = Choice::Empty;
+    var e2 = Choice::Empty;
+
+    var s1 = Choice::Single { value: 7 };
+    var s2 = Choice::Single { value: 7 };
+    var s3 = Choice::Single { value: 8 };
+
+    var p1 = Choice::Pair { a: 1, b: true };
+    var p2 = Choice::Pair { a: 1, b: true };
+    var p3 = Choice::Pair { a: 1, b: false };
+
+    return e1 == e2
+        && s1 == s2 && s1 != s3
+        && p1 == p2 && p1 != p3
+        && s1 != e1 && p1 != s2;
+}
+
+#[test("derive eq: generic struct and constraint")]
+func testDeriveGenericEq() bool {
+    var a = Box:[i32] { value: 5 };
+    var b = Box:[i32] { value: 5 };
+    var c = Box:[i32] { value: 6 };
+
+    var point = Point { x: 3, y: false };
+    var p1 = Box:[Point] { value: point };
+    var p2 = Box:[Point] { value: Point { x: 3, y: false } };
+    var p3 = Box:[Point] { value: Point { x: 4, y: false } };
+
+    return a == b && a != c
+        && p1 == p2 && p1 != p3
+        && same:[Box[i32]](a, b) && !same:[Box[i32]](a, c);
+}

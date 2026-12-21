@@ -29,6 +29,7 @@ type File struct {
 
 	collisionDiagnostics []core.Diagnostic
 	resolveDiagnostics   []core.Diagnostic
+	deriveDiagnostics    []core.Diagnostic
 	semaDiagnostics      []core.Diagnostic
 	compTimeDiagnostics  []core.Diagnostic
 }
@@ -68,6 +69,15 @@ func (f *File) resolve(ctx *sema.Context, root symbols.Scope) {
 	f.resolveDiagnostics = sema.Resolve(ctx, f.Ast, root, f.Path)
 }
 
+func (f *File) resolveDerives(ctx *sema.Context, root symbols.Scope) {
+	f.Sema.DerivedImpls = nil
+	f.deriveDiagnostics = sema.ResolveDerives(ctx, f.Ast, root, f.Path)
+}
+
+func (f *File) buildDerives(ctx *sema.Context) {
+	f.deriveDiagnostics = append(f.deriveDiagnostics, sema.BuildDerives(ctx, f.Ast, f.Path)...)
+}
+
 func (f *File) analyze(ctx *sema.Context, root symbols.Scope) {
 	f.Sema.ExprInfos = make(map[ast.Node]sema.ExprInfo)
 	f.Sema.ArmPatterns = make(map[*ast.Arm][]sema.Pattern)
@@ -81,6 +91,7 @@ func (f *File) Diagnostics() iter.Seq[core.Diagnostic] {
 			f.parseDiagnostics,
 			f.collisionDiagnostics,
 			f.resolveDiagnostics,
+			f.deriveDiagnostics,
 			f.semaDiagnostics,
 			f.compTimeDiagnostics,
 		}
