@@ -22,7 +22,11 @@ func (e *ExprPattern) _isPattern() {}
 // Union
 
 type Binding struct {
-	Local  *ast.Leaf
+	Local *ast.Leaf
+
+	Reference bool
+	Mutable   bool
+
 	Target *types.UnionCaseField
 }
 
@@ -118,33 +122,76 @@ func (a *analyzer) AnalyzePattern(value ExprInfo, expr ast.Expr, union *types.Un
 		bindings := make([]Binding, 0, len(fields))
 
 		for _, field := range fields {
-			ident, ok := field.Value.(*ast.Identifier)
-			if !ok || len(ident.Path) != 1 {
-				a.Error(field.Value, "target of an union case binding needs to be a single identifier")
-				continue
+			genericErrMsg := "target of an union case binding needs to be a single identifier or a single identifier with a '&' prefix"
+
+			switch expr := field.Value.(type) {
+			case *ast.Identifier:
+				if len(expr.Path) != 1 {
+					a.Error(field.Value, genericErrMsg)
+					continue
+				}
+
+				if len(expr.Path[0].TypeArgs) != 0 {
+					a.ErrorRange(ast.SliceRange(expr.Path[0].TypeArgs), "union case binding target cannot have type arguments")
+				}
+
+				fieldName := expr.Path[0].Name.Token.Text
+				casField := cas.Field(fieldName)
+
+				if casField == nil {
+					a.Error(field.Value, "union case '%s::%s' doesn't have a field with the name '%s'", union, cas.Name, fieldName)
+					continue
+				}
+
+				a.exprInfos[expr] = ExprInfo{
+					Type: casField.Type,
+					Node: caseNode.Field(fieldName),
+				}
+
+				bindings = append(bindings, Binding{
+					Local:  field.Name,
+					Target: casField,
+				})
+
+			case *ast.Prefix:
+				if expr.Op != ast.AddressOf {
+					a.Error(field.Value, genericErrMsg)
+					continue
+				}
+
+				ident, ok := expr.Expr.(*ast.Identifier)
+				if !ok || len(ident.Path) != 1 {
+					a.Error(field.Value, genericErrMsg)
+					continue
+				}
+
+				if len(ident.Path[0].TypeArgs) != 0 {
+					a.ErrorRange(ast.SliceRange(ident.Path[0].TypeArgs), "union case binding target cannot have type arguments")
+				}
+
+				fieldName := ident.Path[0].Name.Token.Text
+				casField := cas.Field(fieldName)
+
+				if casField == nil {
+					a.Error(field.Value, "union case '%s::%s' doesn't have a field with the name '%s'", union, cas.Name, fieldName)
+					continue
+				}
+
+				a.exprInfos[ident] = ExprInfo{
+					Type: casField.Type,
+					Node: caseNode.Field(fieldName),
+				}
+
+				bindings = append(bindings, Binding{
+					Local:     field.Name,
+					Reference: true,
+					Mutable:   value.Address && value.Mutable,
+					Target:    casField,
+				})
+
+			default:
+				a.Error(field.Value, genericErrMsg)
 			}
-
-			if len(ident.Path[0].TypeArgs) != 0 {
-				a.ErrorRange(ast.SliceRange(ident.Path[0].TypeArgs), "union case binding target cannot have type arguments")
-			}
-
-			fieldName := ident.Path[0].Name.Token.Text
-			casField := cas.Field(fieldName)
-
-			if casField == nil {
-				a.Error(field.Value, "union case '%s::%s' doesn't have a field with the name '%s'", union, cas.Name, fieldName)
-				continue
-			}
-
-			a.exprInfos[ident] = ExprInfo{
-				Type: casField.Type,
-				Node: caseNode.Field(fieldName),
-			}
-
-			bindings = append(bindings, Binding{
-				Local:  field.Name,
-				Target: casField,
-			})
 		}
 
 		return &UnionPattern{

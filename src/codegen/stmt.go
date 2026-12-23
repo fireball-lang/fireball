@@ -379,13 +379,27 @@ func (c *Codegen) EmitUnionBindings(typ *types.Union, storage ir.Value, pattern 
 			src = c.Emitter.GetElementPtrConst(payload, storage, 0, uint32(index))
 		}
 
-		name := binding.Local.Token.Text
 		bindType := c.ResolveType(binding.Target.Type)
-		bindIR := c.Types.Get(bindType)
-		local := c.Alloca(bindIR, "binding."+name)
 
+		if binding.Reference {
+			bindType = &types.Reference{
+				Mutable: binding.Mutable,
+				Pointee: bindType,
+			}
+		}
+
+		name := binding.Local.Token.Text
+		bindIR := c.Types.Get(bindType)
+
+		local := c.Alloca(bindIR, "binding."+name)
 		c.emitDbgDeclare(name, bindType, local, 0, binding.Local)
-		c.Emitter.Store(c.Emitter.Load(bindIR, src), local)
+
+		if binding.Reference {
+			c.Emitter.Store(src, local)
+		} else {
+			c.Emitter.Store(c.Emitter.Load(bindIR, src), local)
+		}
+
 		c.scope.Add(name, local)
 	}
 }

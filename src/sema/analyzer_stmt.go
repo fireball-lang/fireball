@@ -143,12 +143,21 @@ func (a *analyzer) VisitMatch(m *ast.Match) int {
 			a.AnalyzeStmt(arm.Body)
 		} else {
 			for _, binding := range union.Bindings {
+				typ := binding.Target.Type
+
+				if binding.Reference {
+					typ = &types.Reference{
+						Mutable: binding.Mutable,
+						Pointee: typ,
+					}
+				}
+
 				symbol := symbols.Symbol{
 					Kind:   symbols.Var,
 					Public: true,
 					Name:   binding.Local.Token.Text,
 					Node:   binding.Local,
-					Type:   binding.Target.Type,
+					Type:   typ,
 				}
 
 				if !a.locals.Add(symbol) {

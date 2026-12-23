@@ -315,3 +315,114 @@ func testUnionIgnoresEquality() bool {
         ComparableEvent::Second {} => return false;
     }
 }
+
+// ── union match reference bindings ────────────────────────────────────────────
+
+#[test("union match reference binding mutates the original payload")]
+func testUnionReferenceBindingMutates() bool {
+    var event = MatchEvent::Number { value: 10 };
+
+    match (event) {
+        MatchEvent::Number { n: &value } => *n = 42;
+        _ => return false;
+    }
+
+    return classifyEvent(event) == 42;
+}
+
+#[test("union match reference bindings target multi-field payload offsets")]
+func testUnionReferenceBindingMultiField() bool {
+    // The wider field is laid out first, despite being declared second.
+    var event = MatchEvent::Pair {
+        small: -17,
+        wide: 0x1020304050607080 as i64,
+    };
+
+    match (event) {
+        MatchEvent::Pair { s: &small, w: &wide } => {
+            *s = *s + 1;
+            *w = *w + 1;
+        }
+        _ => return false;
+    }
+
+    var smallOk = false;
+    var wideOk = false;
+
+    match (event) {
+        MatchEvent::Pair { a: small, b: wide } => {
+            smallOk = a == -16;
+            wideOk = b == (0x1020304050607081 as i64);
+        }
+        _ => return false;
+    }
+
+    return smallOk && wideOk;
+}
+
+#[test("union match reference binding reads from a temporary subject")]
+func testUnionReferenceBindingTemporary() bool {
+    var read = 0;
+
+    match (MatchEvent::Number { value: 61 }) {
+        MatchEvent::Number { n: &value } => read = *n;
+        _ => return false;
+    }
+
+    return read == 61;
+}
+
+func bumpNumberEvent(event: mut &MatchEvent, delta: i32) bool {
+    match (*event) {
+        MatchEvent::Number { n: &value } => {
+            *n = *n + delta;
+            return true;
+        }
+        _ => return false;
+    }
+}
+
+#[test("union match reference binding mutates through a mutable reference")]
+func testUnionReferenceBindingMutParam() bool {
+    var event = MatchEvent::Number { value: 5 };
+    return bumpNumberEvent(&event, 7) && classifyEvent(event) == 12;
+}
+
+struct EventHolder {
+    event: MatchEvent,
+}
+
+#[test("union match reference binding mutates a union inside a field")]
+func testUnionReferenceBindingFieldPlace() bool {
+    var holder = EventHolder { event: MatchEvent::Number { value: 21 } };
+
+    match (holder.event) {
+        MatchEvent::Number { n: &value } => *n = *n * 2;
+        _ => return false;
+    }
+
+    return classifyEvent(holder.event) == 42;
+}
+
+func overwriteMatchBox[T](box: mut &MatchBox[T], replacement: T) {
+    match (*box) {
+        MatchBox:[T]::Empty => {}
+        MatchBox:[T]::Value { item: &value } => *item = replacement;
+        MatchBox:[T]::Pair { item: &value } => *item = replacement;
+    }
+}
+
+#[test("union match reference bindings specialize in generic code")]
+func testUnionGenericReferenceBinding() bool {
+    var small = MatchBox:[i32]::Value { value: -37 };
+    var large = MatchBox:[i64]::Pair {
+        marker: 5u,
+        value: 0x1122334455667788 as i64,
+    };
+
+    overwriteMatchBox:[i32](&small, 12);
+    overwriteMatchBox:[i64](&large, 0x0102030405060708 as i64);
+
+    return unpackMatchBox:[i32](small, 0) == 12
+        && unpackMatchBox:[i64](large, 0) == (0x0102030405060708 as i64);
+}
