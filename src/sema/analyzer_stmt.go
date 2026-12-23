@@ -5,7 +5,6 @@ import (
 	"fireball/core"
 	"fireball/symbols"
 	"fireball/types"
-	"slices"
 )
 
 // Visitor
@@ -57,12 +56,6 @@ func (a *analyzer) VisitVar(v *ast.Var) int {
 	if types.IsNonValue(typ) {
 		a.Error(v.Name, "'%s' is not allowed as a local variable", typ)
 		typ = types.Invalid
-	}
-
-	if typ != types.Invalid && core.IsNil(v.Initializer) {
-		if !slices.Contains(a.ctx.TypeEnv.GetConformances(typ), a.ctx.Builtins.Zeroable) {
-			a.Error(v.Name, "cannot zero-initialize a non Zeroable type '%s'", typ)
-		}
 	}
 
 	a.sema.NodeTypes[v] = typ

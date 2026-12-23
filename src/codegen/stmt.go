@@ -7,6 +7,7 @@ import (
 	"fireball/sema"
 	"fireball/types"
 	"fmt"
+	"slices"
 )
 
 // Visitor
@@ -46,16 +47,16 @@ func (c *Codegen) VisitVar(v *ast.Var) int {
 	c.emitDbgDeclare(v.Name.Token.Text, varTyp, ptr, 0, v.Name)
 
 	// Value
-	var value ir.Value
-
 	if core.IsNil(v.Initializer) {
-		value = &ir.ZeroInitializer{Typ: typ}
+		if slices.Contains(c.Ctx.TypeEnv.GetConformances(c.Sema.NodeTypes[v]), c.Ctx.Builtins.Zeroable) {
+			c.Emitter.Store(&ir.ZeroInitializer{Typ: typ}, ptr)
+		}
 	} else {
-		value = c.LoadImplicitCast(v.Initializer, varTyp)
+		value := c.LoadImplicitCast(v.Initializer, varTyp)
+		c.Emitter.Store(value, ptr)
 	}
 
 	// Variable
-	c.Emitter.Store(value, ptr)
 	c.scope.Add(v.Name.Token.Text, ptr)
 
 	return 0

@@ -1,0 +1,66 @@
+mod tests::initialization;
+
+struct NonZero {
+	#[required]
+	x: i32,
+}
+
+#[test("init: direct assignment")]
+func testInitDirect() bool {
+	var a: NonZero;
+	a = NonZero { x: 7 };
+	return a.x == 7;
+}
+
+#[test("init: both branches assign")]
+func testInitBranches() bool {
+	var c = true;
+	var a: NonZero;
+	if (c) {
+		a = NonZero { x: 1 };
+	} else {
+		a = NonZero { x: 2 };
+	}
+	return a.x != 0;
+}
+
+#[test("init: returning branch does not contribute")]
+func testInitReturningBranch() bool {
+	var c = false;
+	var a: NonZero;
+	if (c) {
+		a = NonZero { x: 1 };
+	} else {
+		return true;
+	}
+	return a.x == 1;
+}
+
+#[test("init: fixed array loop runs at least once")]
+func testInitArrayLoop() bool {
+	var a: NonZero;
+	for (var x in [4]i32 { 1, 2, 3, 4 }) {
+		a = NonZero { x: x };
+	}
+	return a.x == 4;
+}
+
+#[test("init: while true with break")]
+func testInitWhileTrueBreak() bool {
+	var a: NonZero;
+	while (true) {
+		a = NonZero { x: 3 };
+		break;
+	}
+	return a.x == 3;
+}
+
+#[test("init: short-circuit condition assignment")]
+func testInitShortCircuitCondition() bool {
+	var c = true;
+	var a: NonZero;
+	if (c && (a = NonZero { x: 5 }).x == 5) {
+		return a.x == 5;
+	}
+	return true;
+}

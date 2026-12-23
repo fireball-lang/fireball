@@ -772,9 +772,12 @@ func (a *analyzer) VisitFuncInner(f *ast.Func, typ *types.Func, receiverTyp type
 
 	// Return
 	if !core.IsNil(f.Body) {
-		exits := AnalyzeFlow(a.sema, f.Body)
+		flow := AnalyzeFlow(a.sema, f.Body)
+		bodyExits := flow.Exits
 
-		if exits&ExitFallthrough != 0 {
+		a.checkInitialization(f, receiverTyp, flow.cfg)
+
+		if bodyExits&ExitFallthrough != 0 {
 			switch {
 			case typ.Returns == types.NeverType:
 				a.Error(f.Name_, "never-returning function can reach the end of its body")
