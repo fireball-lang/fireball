@@ -55,6 +55,7 @@ func (e *eq) BuildBodies(_ *Context, b *DeriveBuilder) {
 	stmts := b.ForEachCase(
 		b.target,
 		b.Identifier("self"),
+		DeriveCaseOptions{},
 		func(c DeriveCase, selfFields []ast.Expr) []ast.Stmt {
 			return b.MatchCase(
 				b.Identifier(rhs),

@@ -1,0 +1,193 @@
+mod tests::drop;
+
+var dropTrace: i32 = 0;
+
+struct Tracker {
+    value: i32,
+    dropped: bool,
+}
+
+impl Tracker : Drop {
+    pub func drop(mut self) {
+        self.dropped = true;
+        dropTrace = dropTrace * 10 + self.value;
+    }
+}
+
+#[derive(Drop)]
+struct Pair {
+    first: Tracker,
+    second: Tracker,
+}
+
+#[derive(Drop)]
+struct Holder {
+    pair: Pair,
+    ignored: i32,
+    tail: Tracker,
+}
+
+#[derive(Drop)]
+struct RefHolder {
+    owned: Tracker,
+    borrowed: &Tracker,
+    raw: *Tracker,
+}
+
+#[derive(Drop)]
+struct Collections {
+    array: [3]Tracker,
+    tuple: (i32, Tracker, Tracker),
+    nested: ([2]Tracker, Tracker),
+    ignoredArray: [2]i32,
+}
+
+#[derive(Drop)]
+union Collection {
+    Array { values: [2]Tracker };
+    Tuple { pair: (Tracker, [2]Tracker) };
+}
+
+#[derive(Drop)]
+union Choice {
+    Number { value: i32 };
+    Two { first: Tracker, second: Tracker };
+}
+
+#[test("drop: derived struct drops nested fields in reverse order")]
+func testDropStruct() bool {
+    dropTrace = 0;
+
+    var holder = Holder {
+        pair: Pair {
+            first: Tracker { value: 1, dropped: false },
+            second: Tracker { value: 2, dropped: false },
+        },
+        ignored: 99,
+        tail: Tracker { value: 3, dropped: false },
+    };
+
+    holder.drop();
+
+    return dropTrace == 321;
+}
+
+#[test("drop: derived union drops original payload in reverse order and filters fields")]
+func testDropUnion() bool {
+    dropTrace = 0;
+
+    var choice = Choice::Two {
+        first: Tracker { value: 4, dropped: false },
+        second: Tracker { value: 5, dropped: false },
+    };
+    var alias = &choice;
+
+    choice.drop();
+
+    var ok = false;
+
+    match (*alias) {
+        Choice::Two { first: &first, second: &second } =>
+            ok = first.dropped && second.dropped;
+        _ => ok = false;
+    }
+
+    var filtered = Choice::Number { value: 7 };
+    filtered.drop();
+
+    return ok && dropTrace == 54;
+}
+
+#[test("drop: reassignment reinitializes a dropped variable")]
+func testDropReinitialize() bool {
+    dropTrace = 0;
+
+    var tracker = Tracker { value: 6, dropped: false };
+    tracker.drop();
+
+    tracker = Tracker { value: 7, dropped: false };
+    tracker.drop();
+
+    return dropTrace == 67;
+}
+
+#[test("drop: dropping a field does not uninitialize the container")]
+func testDropMemberReceiver() bool {
+    dropTrace = 0;
+
+    var pair = Pair {
+        first: Tracker { value: 8, dropped: false },
+        second: Tracker { value: 9, dropped: false },
+    };
+
+    pair.first.drop();
+
+    return dropTrace == 8
+        && pair.first.dropped
+        && !pair.second.dropped;
+}
+
+#[test("drop: derived struct ignores reference and pointer fields")]
+func testDropReferenceFields() bool {
+    dropTrace = 0;
+
+    var borrowed = Tracker { value: 1, dropped: false };
+    var holder = RefHolder {
+        owned: Tracker { value: 2, dropped: false },
+        borrowed: &borrowed,
+        raw: &borrowed as *Tracker,
+    };
+
+    holder.drop();
+
+    return dropTrace == 2 && !borrowed.dropped;
+}
+
+#[test("drop: derived struct drops array and tuple fields recursively in reverse order")]
+func testDropCollections() bool {
+    dropTrace = 0;
+
+    var holder = Collections {
+        array: [3]Tracker {
+            Tracker { value: 1, dropped: false },
+            Tracker { value: 2, dropped: false },
+            Tracker { value: 3, dropped: false },
+        },
+        tuple: (0, Tracker { value: 4, dropped: false }, Tracker { value: 5, dropped: false }),
+        nested: ([2]Tracker {
+            Tracker { value: 7, dropped: false },
+            Tracker { value: 8, dropped: false },
+        }, Tracker { value: 6, dropped: false }),
+        ignoredArray: [2]i32 { 1, 2 },
+    };
+
+    holder.drop();
+
+    return dropTrace == 68754321;
+}
+
+#[test("drop: derived union drops array and tuple payloads")]
+func testDropUnionCollections() bool {
+    dropTrace = 0;
+
+    var array = Collection::Array {
+        values: [2]Tracker {
+            Tracker { value: 1, dropped: false },
+            Tracker { value: 2, dropped: false },
+        },
+    };
+    array.drop();
+
+    var tuple = Collection::Tuple {
+        pair: (
+            Tracker { value: 3, dropped: false },
+            [2]Tracker {
+                Tracker { value: 4, dropped: false },
+                Tracker { value: 5, dropped: false },
+            },
+        ),
+    };
+    tuple.drop();
+
+    return dropTrace == 21543;
+}

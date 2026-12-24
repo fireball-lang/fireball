@@ -1,5 +1,21 @@
 mod core;
 
+/// Standardised interface for cleaning up an object. It should free / close all resources owned by the object.
+///
+/// This interface can be derived, which will generate an implementation that
+/// calls `.drop()` on all fields that implement `Drop` in reverse order.
+/// Array and tuple fields have their droppable elements dropped recursively in reverse order.
+///
+/// Fields that are not owned are skipped:
+/// - Reference and pointer fields, since they do not own their pointee.
+/// - Interface-typed fields, since interface values do not own the underlying object.
+/// - Fields of unconstrained generic type parameters; constrain the type parameter
+///   with `Drop`, such as `T: Drop`, to have the field dropped.
+pub interface Drop {
+	/// Frees / closes all resources owned by the object.
+	func drop(mut self);
+}
+
 #[intrinsic(memcpy)]
 pub func memcpy(dst: *void, src: *void, len: u64);
 

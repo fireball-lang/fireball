@@ -772,7 +772,7 @@ func (a *analyzer) VisitFuncInner(f *ast.Func, typ *types.Func, receiverTyp type
 
 	// Return
 	if !core.IsNil(f.Body) {
-		flow := AnalyzeFlow(a.sema, f.Body)
+		flow := AnalyzeFlow(a.ctx, a.sema, f.Body)
 		bodyExits := flow.Exits
 
 		a.checkInitialization(f, receiverTyp, flow.cfg)

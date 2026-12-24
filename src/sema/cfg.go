@@ -18,9 +18,10 @@ type block struct {
 type opKind uint8
 
 const (
-	opUse     opKind = iota // read a variable
-	opAssign                // assign to a variable
-	opDeclare               // declare a local variable
+	opUse          opKind = iota // read a variable
+	opAssign                     // assign to a variable
+	opDeclare                    // declare a local variable
+	opUninitialize               // mark a variable as uninitialized after it is consumed
 )
 
 type declareInit uint8

@@ -214,6 +214,8 @@ func applyInitOp(op op, state []varState, ids map[ast.Node]int, declInits map[as
 		state[id] = stateInitialized
 	case opDeclare:
 		state[id] = declInits[op.decl]
+	case opUninitialize:
+		state[id] = stateUninitialized
 	}
 }
 

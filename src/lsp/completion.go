@@ -647,7 +647,7 @@ func (c *completions) AttributeContext() bool {
 		c.cfgAttributeValues(args)
 
 	case "derive":
-		for _, value := range []string{"Eq"} {
+		for _, value := range []string{"Eq", "Drop"} {
 			c.addAttributeValue(value, value)
 		}
 	}

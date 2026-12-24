@@ -390,6 +390,54 @@ func (b *DeriveBuilder) Deref(expr ast.Expr) *ast.Prefix {
 	return b.Prefix(ast.Dereference, expr)
 }
 
+func (b *DeriveBuilder) Call(callee ast.Expr, args ...ast.Expr) *ast.Call {
+	c := &ast.Call{
+		Callee: callee,
+		Args:   args,
+	}
+	c.Range_ = b.range_()
+	return c
+}
+
+func (b *DeriveBuilder) Expr(expr ast.Expr) *ast.Expression {
+	e := &ast.Expression{Expr: expr}
+	e.Range_ = b.range_()
+	return e
+}
+
+func (b *DeriveBuilder) Number(text string) *ast.Number {
+	return &ast.Number{
+		Token: lexer.Token{
+			Kind:  lexer.SignedInteger,
+			Text:  text,
+			Range: b.range_(),
+		},
+	}
+}
+
+func (b *DeriveBuilder) Index(expr, index ast.Expr) *ast.Index {
+	i := &ast.Index{Expr: expr, Index: index}
+	i.Range_ = b.range_()
+	return i
+}
+
+func (b *DeriveBuilder) Var(name string, init ast.Expr) *ast.Var {
+	v := &ast.Var{Name: b.leaf(name), Initializer: init}
+	v.Range_ = b.range_()
+	return v
+}
+
+func (b *DeriveBuilder) For(init ast.Stmt, condition ast.Expr, increment ast.Expr, body ast.Stmt) *ast.For {
+	f := &ast.For{
+		Initializer: init,
+		Condition:   condition,
+		Increment:   increment,
+		Body:        body,
+	}
+	f.Range_ = b.range_()
+	return f
+}
+
 func (b *DeriveBuilder) Block(stmts ...ast.Stmt) *ast.Block {
 	block := &ast.Block{Stmts: stmts}
 	block.Range_ = b.range_()
@@ -420,7 +468,31 @@ func (b *DeriveBuilder) Arm(pattern ast.Expr, body ast.Stmt) *ast.Arm {
 	return arm
 }
 
-func (b *DeriveBuilder) ForEachCase(t DeriveTarget, value ast.Expr, build func(c DeriveCase, fields []ast.Expr) []ast.Stmt) []ast.Stmt {
+type DeriveCaseOptions struct {
+	// Emit union bindings as references to the payload instead of copies.
+	ReferenceBindings bool
+
+	// Optional field filter. Nil keeps all fields.
+	Filter func(field DeriveField) bool
+}
+
+func filterCase(c DeriveCase, filter func(DeriveField) bool) DeriveCase {
+	if filter == nil {
+		return c
+	}
+
+	out := DeriveCase{Case: c.Case}
+
+	for _, field := range c.Fields {
+		if filter(field) {
+			out.Fields = append(out.Fields, field)
+		}
+	}
+
+	return out
+}
+
+func (b *DeriveBuilder) ForEachCase(t DeriveTarget, value ast.Expr, opts DeriveCaseOptions, build func(c DeriveCase, fields []ast.Expr) []ast.Stmt) []ast.Stmt {
 	switch t.Type.(type) {
 	case *types.Struct:
 		cases := t.Cases()
@@ -428,7 +500,7 @@ func (b *DeriveBuilder) ForEachCase(t DeriveTarget, value ast.Expr, build func(c
 			return nil
 		}
 
-		c := cases[0]
+		c := filterCase(cases[0], opts.Filter)
 		return build(c, b.structFieldExprs(value, c.Fields))
 
 	case *types.Union:
@@ -436,7 +508,9 @@ func (b *DeriveBuilder) ForEachCase(t DeriveTarget, value ast.Expr, build func(c
 		arms := make([]*ast.Arm, 0, len(cases))
 
 		for _, c := range cases {
-			pattern, fields := b.casePattern(c, "self")
+			c = filterCase(c, opts.Filter)
+
+			pattern, fields := b.casePattern(c, "self", opts.ReferenceBindings)
 			stmts := build(c, fields)
 			arms = append(arms, b.Arm(pattern, b.Block(stmts...)))
 		}
@@ -453,7 +527,7 @@ func (b *DeriveBuilder) MatchCase(value ast.Expr, c DeriveCase, build func(field
 		return build(b.structFieldExprs(value, c.Fields))
 	}
 
-	pattern, fields := b.casePattern(c, "rhs")
+	pattern, fields := b.casePattern(c, "rhs", false)
 
 	m := b.Match(
 		value,
@@ -474,16 +548,21 @@ func (b *DeriveBuilder) structFieldExprs(value ast.Expr, fields []DeriveField) [
 	return exprs
 }
 
-func (b *DeriveBuilder) casePattern(c DeriveCase, prefix string) (ast.Expr, []ast.Expr) {
+func (b *DeriveBuilder) casePattern(c DeriveCase, prefix string, references bool) (ast.Expr, []ast.Expr) {
 	fields := make([]*ast.FieldInitializer, 0, len(c.Fields))
 	exprs := make([]ast.Expr, 0, len(c.Fields))
 
 	for i, field := range c.Fields {
 		local := fmt.Sprintf("__%s_%d", prefix, i)
 
+		value := ast.Expr(b.Identifier(field.Name))
+		if references {
+			value = b.Prefix(ast.AddressOf, b.Identifier(field.Name))
+		}
+
 		init := &ast.FieldInitializer{
 			Name:  b.leaf(local),
-			Value: b.Identifier(field.Name),
+			Value: value,
 		}
 		init.Range_ = b.range_()
 

@@ -23,14 +23,14 @@ type FunctionFlow struct {
 
 // AnalyzeFlow builds the control-flow graph of body and computes the exit
 // summary of every statement. The exit summaries are stored in sema.StmtExits.
-func AnalyzeFlow(sema *FileData, body ast.Stmt) *FunctionFlow {
+func AnalyzeFlow(ctx *Context, sema *FileData, body ast.Stmt) *FunctionFlow {
 	defer core.Scope()()
 
 	if sema.StmtExits == nil {
 		sema.StmtExits = make(map[ast.Stmt]Exits)
 	}
 
-	b := flowBuilder{sema: sema}
+	b := flowBuilder{ctx: ctx, sema: sema}
 	entry := b.newBlock()
 	b.cfg.entry = entry
 
@@ -43,6 +43,7 @@ func AnalyzeFlow(sema *FileData, body ast.Stmt) *FunctionFlow {
 }
 
 type flowBuilder struct {
+	ctx  *Context
 	sema *FileData
 	cfg  functionCFG
 

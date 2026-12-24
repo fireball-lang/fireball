@@ -39,6 +39,12 @@ func GetBuiltins(projMap map[string]*Project) fb_core.Builtins {
 	}
 	builtins.Zeroable = symbol.Type.(*types.Interface)
 
+	symbol, ok = proj.Module.GetSymbol(symbols.Type, "Drop")
+	if !ok {
+		panic("project.GetBuiltins() - Failed to get 'core::Drop' type")
+	}
+	builtins.Drop = symbol.Type.(*types.Interface)
+
 	symbol, ok = proj.Module.GetSymbol(symbols.Function, "panic")
 	if !ok {
 		panic("project.GetBuiltins() - Failed to get 'core::panic' function")

@@ -11,6 +11,7 @@ type Builtins struct {
 
 	Any      *types.Interface
 	Zeroable *types.Interface
+	Drop     *types.Interface
 
 	PanicNode *ast.Func
 	PanicType *types.Func

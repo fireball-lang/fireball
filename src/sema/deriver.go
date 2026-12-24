@@ -121,5 +121,6 @@ type Deriver interface {
 }
 
 var derivers = map[string]Deriver{
-	"Eq": &eq{},
+	"Eq":   &eq{},
+	"Drop": &drop{},
 }

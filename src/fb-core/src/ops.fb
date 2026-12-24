@@ -3,6 +3,9 @@ mod core;
 // Eq
 
 /// Implementing this interface overrides the `==` and `!=` operators for the concrete type and a pointer to that type.
+///
+/// This interface can be derived which will generate an implementation that
+/// uses the `==` operator on all fields, it is a compile time error if some field doesn't support equality comparison.
 pub interface Eq[T] {
     func eq(self, rhs: T) bool;
 }

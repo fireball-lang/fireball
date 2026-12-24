@@ -196,6 +196,13 @@ func (b *flowBuilder) lowerCall(c *ast.Call, cur *block) flowResult {
 	result := b.expr(c.Callee, cur)
 	result = b.eachExpr(c.Args, result)
 
+	if decl := b.dropReceiverDecl(c); decl != nil {
+		result.end.ops = append(result.end.ops, op{
+			kind: opUninitialize,
+			decl: decl,
+		})
+	}
+
 	if b.sema.ExprInfos[c].Type == types.NeverType {
 		return flowResult{
 			end:   b.newBlock(),
@@ -204,6 +211,46 @@ func (b *flowBuilder) lowerCall(c *ast.Call, cur *block) flowResult {
 	}
 
 	return result
+}
+
+func (b *flowBuilder) dropReceiverDecl(c *ast.Call) ast.Node {
+	member, ok := c.Callee.(*ast.Member)
+	if !ok || member.Name.Token.Text != "drop" {
+		return nil
+	}
+
+	ident, ok := member.Expr.(*ast.Identifier)
+	if !ok {
+		return nil
+	}
+
+	fn, ok := b.sema.ExprInfos[c.Callee].Node.(*ast.Func)
+	if !ok || !b.isDropMethod(fn) {
+		return nil
+	}
+
+	return b.localDecl(ident)
+}
+
+func (b *flowBuilder) isDropMethod(fn *ast.Func) bool {
+	drop := b.ctx.Builtins.Drop.AsImmutable()
+
+	switch parent := fn.Parent().(type) {
+	case *ast.Interface:
+		in, ok := b.sema.NodeTypes[parent].(*types.Interface)
+		return ok && in.AsImmutable() == drop
+
+	case *ast.Impl:
+		if parent.Interface == nil {
+			return false
+		}
+
+		in, ok := b.sema.NodeTypes[parent.Interface].(*types.Interface)
+		return ok && in.AsImmutable() == drop
+
+	default:
+		return false
+	}
 }
 
 func (b *flowBuilder) shortCircuit(leftExpr, rightExpr ast.Expr, cur *block) flowResult {
