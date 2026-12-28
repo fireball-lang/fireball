@@ -39,7 +39,7 @@ func (c *Codegen) BeginFunc(f *ast.Func, typ *types.Func, fun *ir.Function) {
 	// Variables
 	c.Emitter.Begin(c.bVariables)
 
-	c.scope.Push()
+	c.locals = make(map[ast.Node]ir.Value)
 
 	paramI := 0
 
@@ -70,8 +70,7 @@ func (c *Codegen) BeginFunc(f *ast.Func, typ *types.Func, fun *ir.Function) {
 		dbgParamI++
 
 		c.Emitter.Store(value, ptr)
-
-		c.scope.Add("self", ptr)
+		c.locals[f.Receiver] = ptr
 
 		params = params[1:]
 	}
@@ -99,8 +98,7 @@ func (c *Codegen) BeginFunc(f *ast.Func, typ *types.Func, fun *ir.Function) {
 		}
 
 		c.Emitter.Store(value, ptr)
-
-		c.scope.Add(name, ptr)
+		c.locals[f.Params[i]] = ptr
 
 		paramI++
 	}
@@ -125,7 +123,12 @@ func (c *Codegen) EndFunc() {
 
 	c.bitcastSlots = nil
 
-	c.scope.Pop()
+	c.loops = c.loops[:0]
+
+	c.locals = nil
+	c.defers = c.defers[:0]
+	c.scopeDeferIndices = c.scopeDeferIndices[:0]
+
 	c.Emitter.PopScope()
 }
 

@@ -672,17 +672,13 @@ func (c *Codegen) VisitIdentifier(i *ast.Identifier) ir.Value {
 		ub := c.Union(cas)
 		return ub.Build()
 
-	case *ast.Param:
-		return c.scope.Get(node.Name.Token.Text)
+	case *ast.Param, *ast.Var, *ast.Leaf, *ast.Receiver:
+		ptr, ok := c.locals[node]
+		if !ok {
+			panic("codegen.Codegen.VisitIdentifier() - Invalid local")
+		}
 
-	case *ast.Var:
-		return c.scope.Get(node.Name.Token.Text)
-
-	case *ast.Leaf:
-		return c.scope.Get(node.Token.Text)
-
-	case *ast.Receiver:
-		return c.scope.Get("self")
+		return ptr
 
 	default:
 		panic(fmt.Sprintf("codegen.Codegen.VisitIdentifier() - Invalid node '%T' at %s:%d:%d (info: %+v)", c.Sema.ExprInfos[i].Node, c.Module.Path, i.Range().Start.Line, i.Range().Start.Column, c.Sema.ExprInfos[i]))

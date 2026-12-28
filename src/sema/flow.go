@@ -3,6 +3,7 @@ package sema
 import (
 	"fireball/ast"
 	"fireball/core"
+	"slices"
 )
 
 type Exits uint8
@@ -47,12 +48,24 @@ type flowBuilder struct {
 	sema *FileData
 	cfg  functionCFG
 
+	defers []*ast.Defer
+	scopes []flowScope
+
 	loops []loopTarget
+
+	loweringDefers int
+	deferLoopBases []int
+}
+
+type flowScope struct {
+	deferI int
 }
 
 type loopTarget struct {
 	breakBlock    *block
 	continueBlock *block
+
+	scopeDepth int // number of scopes that stay active
 }
 
 type flowResult struct {
@@ -75,6 +88,62 @@ func (b *flowBuilder) newBlock() *block {
 
 func (b *flowBuilder) edge(from, to *block) {
 	from.succ = append(from.succ, to)
+}
+
+func (b *flowBuilder) pushScope() {
+	b.scopes = append(b.scopes, flowScope{deferI: len(b.defers)})
+}
+
+func (b *flowBuilder) popScope(r flowResult) flowResult {
+	scope := b.scopes[len(b.scopes)-1]
+
+	// Only fallthrough paths reach the end of the scope; return/break/continue
+	// paths already lowered their cleanup when the exit statement was lowered.
+	if r.exits&ExitFallthrough != 0 {
+		cleanup := b.lowerDefers(r.end, scope.deferI)
+
+		r = flowResult{
+			end:   cleanup.end,
+			exits: flowSequence(r.exits, cleanup.exits),
+		}
+	}
+
+	b.defers = b.defers[:scope.deferI]
+	b.scopes = b.scopes[:len(b.scopes)-1]
+
+	return r
+}
+
+func (b *flowBuilder) lowerDefers(from *block, cutoff int) flowResult {
+	b.loweringDefers++
+	b.deferLoopBases = append(b.deferLoopBases, len(b.loops))
+
+	result := flowResult{end: from, exits: ExitFallthrough}
+
+	for _, p := range slices.Backward(slices.Clone(b.defers[cutoff:])) {
+		r := b.stmt(p.Stmt, result.end)
+
+		result.exits = flowSequence(result.exits, r.exits)
+		result.end = r.end
+	}
+
+	b.deferLoopBases = b.deferLoopBases[:len(b.deferLoopBases)-1]
+	b.loweringDefers--
+
+	return result
+}
+
+func (b *flowBuilder) deferCutoff(scopeDepth int) int {
+	if scopeDepth >= len(b.scopes) {
+		return len(b.defers)
+	}
+
+	return b.scopes[scopeDepth].deferI
+}
+
+func (b *flowBuilder) breakEscapesDefer() bool {
+	n := len(b.deferLoopBases)
+	return n > 0 && len(b.loops) <= b.deferLoopBases[n-1]
 }
 
 func (b *flowBuilder) pushLoop(target loopTarget) {

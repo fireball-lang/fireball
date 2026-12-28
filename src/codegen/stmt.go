@@ -13,8 +13,7 @@ import (
 // Visitor
 
 func (c *Codegen) VisitBlock(b *ast.Block) int {
-	c.Emitter.PushScope(c.emitMetaScope(b))
-	c.scope.Push()
+	c.PushScope(c.emitMetaScope(b))
 
 	for _, stmt := range b.Stmts {
 		c.GenerateStmt(stmt)
@@ -24,8 +23,7 @@ func (c *Codegen) VisitBlock(b *ast.Block) int {
 		}
 	}
 
-	c.scope.Pop()
-	c.Emitter.PopScope()
+	c.PopScope()
 
 	return 0
 }
@@ -57,7 +55,7 @@ func (c *Codegen) VisitVar(v *ast.Var) int {
 	}
 
 	// Variable
-	c.scope.Add(v.Name.Token.Text, ptr)
+	c.locals[v] = ptr
 
 	return 0
 }
@@ -71,7 +69,9 @@ func (c *Codegen) VisitIf(i *ast.If) int {
 		}
 
 		if !core.IsNil(branch) {
+			c.PushScope(c.emitMetaScope(branch))
 			c.GenerateStmt(branch)
+			c.PopScope()
 		}
 
 		return 0
@@ -100,13 +100,21 @@ func (c *Codegen) VisitIf(i *ast.If) int {
 
 	// Then
 	c.Emitter.Begin(bThen)
+	c.PushScope(c.emitMetaScope(i.BranchTrue))
+
 	c.GenerateStmt(i.BranchTrue)
+
+	c.PopScope()
 	c.Emitter.Br(bExit)
 
 	// Else
 	if !core.IsNil(i.BranchFalse) {
 		c.Emitter.Begin(bElse)
+		c.PushScope(c.emitMetaScope(i.BranchFalse))
+
 		c.GenerateStmt(i.BranchFalse)
+
+		c.PopScope()
 		c.Emitter.Br(bExit)
 	}
 
@@ -134,13 +142,11 @@ func (c *Codegen) VisitMatch(m *ast.Match) int {
 	if len(m.Arms) == 1 && len(m.Arms[0].Patterns) == 1 && c.Sema.ArmPatterns[m.Arms[0]][0] == sema.Fallback {
 		c.GenerateExpr(m.Value)
 
-		c.Emitter.PushScope(c.emitMetaScope(m.Arms[0]))
-		c.scope.Push()
-
+		c.PushScope(c.emitMetaScope(m.Arms[0]))
+		c.PushScope(c.emitMetaScope(m.Arms[0].Body))
 		c.GenerateStmt(m.Arms[0].Body)
-
-		c.scope.Pop()
-		c.Emitter.PopScope()
+		c.PopScope()
+		c.PopScope()
 
 		return 0
 	}
@@ -333,26 +339,17 @@ func (c *Codegen) EmitCmpUnionPattern(value ir.Value, pattern *sema.UnionPattern
 }
 
 func (c *Codegen) EmitMatchArm(arm *ast.Arm, pattern sema.Pattern, typ types.Type, storage ir.Value) {
-	c.Emitter.PushScope(c.emitMetaScope(arm))
-	c.scope.Push()
+	c.PushScope(c.emitMetaScope(arm))
 
 	if pattern, ok := pattern.(*sema.UnionPattern); ok {
 		c.EmitUnionBindings(typ.(*types.Union), storage, pattern)
-
-		// Match sema: body locals can shadow pattern bindings.
-		c.Emitter.PushScope(c.emitMetaScope(arm))
-		c.scope.Push()
 	}
 
+	c.PushScope(c.emitMetaScope(arm))
 	c.GenerateStmt(arm.Body)
+	c.PopScope()
 
-	if _, ok := pattern.(*sema.UnionPattern); ok {
-		c.scope.Pop()
-		c.Emitter.PopScope()
-	}
-
-	c.scope.Pop()
-	c.Emitter.PopScope()
+	c.PopScope()
 }
 
 func (c *Codegen) EmitUnionBindings(typ *types.Union, storage ir.Value, pattern *sema.UnionPattern) {
@@ -401,7 +398,7 @@ func (c *Codegen) EmitUnionBindings(typ *types.Union, storage ir.Value, pattern 
 			c.Emitter.Store(c.Emitter.Load(bindIR, src), local)
 		}
 
-		c.scope.Add(name, local)
+		c.locals[binding.Local] = local
 	}
 }
 
@@ -426,19 +423,20 @@ func (c *Codegen) VisitWhile(w *ast.While) int {
 		bExit = c.fun.NewBlock("while.exit")
 	}
 
-	prevBLoopBreak := c.bLoopBreak
-	prevBLoopContinue := c.bLoopContinue
-	defer func() {
-		c.bLoopBreak = prevBLoopBreak
-		c.bLoopContinue = prevBLoopContinue
-	}()
-
-	c.bLoopBreak = bExit
+	bContinue := bBody
 	if bCondition != nil {
-		c.bLoopContinue = bCondition
-	} else {
-		c.bLoopContinue = bBody
+		bContinue = bCondition
 	}
+
+	c.loops = append(c.loops, loopTarget{
+		bBreak:    bExit,
+		bContinue: bContinue,
+		deferI:    len(c.defers),
+	})
+
+	defer func() {
+		c.loops = c.loops[:len(c.loops)-1]
+	}()
 
 	// Condition
 	if bCondition != nil {
@@ -453,8 +451,12 @@ func (c *Codegen) VisitWhile(w *ast.While) int {
 
 	// Body
 	c.Emitter.Begin(bBody)
+	c.PushScope(c.emitMetaScope(w.Body))
+
 	c.GenerateStmt(w.Body)
-	c.Emitter.Br(c.bLoopContinue)
+
+	c.PopScope()
+	c.Emitter.Br(bContinue)
 
 	// Exit
 	if bExit != nil {
@@ -466,13 +468,8 @@ func (c *Codegen) VisitWhile(w *ast.While) int {
 
 func (c *Codegen) VisitFor(f *ast.For) int {
 	// Scope
-	c.Emitter.PushScope(c.emitMetaScope(f))
-	c.scope.Push()
-
-	defer func() {
-		c.scope.Pop()
-		c.Emitter.PopScope()
-	}()
+	c.PushScope(c.emitMetaScope(f))
+	defer c.PopScope()
 
 	// Initializer
 	if !core.IsNil(f.Initializer) {
@@ -514,24 +511,25 @@ func (c *Codegen) VisitFor(f *ast.For) int {
 		bExit = c.fun.NewBlock("for.exit")
 	}
 
-	prevBLoopBreak := c.bLoopBreak
-	prevBLoopContinue := c.bLoopContinue
-
-	defer func() {
-		c.bLoopBreak = prevBLoopBreak
-		c.bLoopContinue = prevBLoopContinue
-	}()
-
 	bNext := bBody
 	if bCondition != nil {
 		bNext = bCondition
 	}
 
-	c.bLoopBreak = bExit
-	c.bLoopContinue = bNext
+	bContinue := bNext
 	if bIncrement != nil {
-		c.bLoopContinue = bIncrement
+		bContinue = bIncrement
 	}
+
+	c.loops = append(c.loops, loopTarget{
+		bBreak:    bExit,
+		bContinue: bContinue,
+		deferI:    len(c.defers),
+	})
+
+	defer func() {
+		c.loops = c.loops[:len(c.loops)-1]
+	}()
 
 	// Condition
 	c.Emitter.Br(bNext)
@@ -544,8 +542,12 @@ func (c *Codegen) VisitFor(f *ast.For) int {
 
 	// Body
 	c.Emitter.Begin(bBody)
+	c.PushScope(c.emitMetaScope(f.Body))
+
 	c.GenerateStmt(f.Body)
-	c.Emitter.Br(c.bLoopContinue)
+
+	c.PopScope()
+	c.Emitter.Br(bContinue)
 
 	// Increment
 	if bIncrement != nil {
@@ -643,40 +645,34 @@ func (c *Codegen) emitForEachLoop(f *ast.ForEach, emitNext func() (ir.Value, fun
 	bNext := c.fun.NewBlock("foreach.next")
 	bBody := c.fun.NewBlock("foreach.body")
 
-	continueBlock := bNext
+	bContinue := bNext
 	var bAdvance *ir.Block
 
 	if emitAdvance != nil {
 		bAdvance = c.fun.NewBlock("foreach.advance")
-		continueBlock = bAdvance
+		bContinue = bAdvance
 	}
 
 	bExit := c.fun.NewBlock("foreach.exit")
 
-	c.Emitter.PushScope(c.emitMetaScope(f))
-	c.scope.Push()
-
-	defer func() {
-		c.scope.Pop()
-		c.Emitter.PopScope()
-	}()
+	c.PushScope(c.emitMetaScope(f))
+	defer c.PopScope()
 
 	bindingType := c.NodeType(f.Binding)
 
 	bindingPtr := c.Alloca(c.Types.Get(bindingType), "foreach.var."+f.Binding.Name.Token.Text)
 	c.emitDbgDeclare(f.Binding.Name.Token.Text, bindingType, bindingPtr, 0, f.Binding.Name)
 
-	c.scope.Add(f.Binding.Name.Token.Text, bindingPtr)
+	c.locals[f.Binding] = bindingPtr
 
-	prevBreak := c.bLoopBreak
-	prevContinue := c.bLoopContinue
-
-	c.bLoopBreak = bExit
-	c.bLoopContinue = continueBlock
+	c.loops = append(c.loops, loopTarget{
+		bBreak:    bExit,
+		bContinue: bContinue,
+		deferI:    len(c.defers),
+	})
 
 	defer func() {
-		c.bLoopBreak = prevBreak
-		c.bLoopContinue = prevContinue
+		c.loops = c.loops[:len(c.loops)-1]
 	}()
 
 	c.Emitter.Br(bNext)
@@ -690,12 +686,15 @@ func (c *Codegen) emitForEachLoop(f *ast.ForEach, emitNext func() (ir.Value, fun
 	// Body
 	c.Emitter.Begin(bBody)
 	c.Emitter.SetDebugLocation(f.Binding.Name.Range().Start)
+	c.PushScope(c.emitMetaScope(f.Body))
 
 	item := c.ImplicitCast(load(), sema.ExprInfo{Type: itemType}, bindingType, f.Binding.Name)
 	c.Emitter.Store(item, bindingPtr)
 
 	c.GenerateStmt(f.Body)
-	c.Emitter.Br(continueBlock)
+
+	c.PopScope()
+	c.Emitter.Br(bContinue)
 
 	// Advance
 	if bAdvance != nil {
@@ -710,6 +709,12 @@ func (c *Codegen) emitForEachLoop(f *ast.ForEach, emitNext func() (ir.Value, fun
 	if !c.CanFallthrough(f) {
 		c.Emitter.Unreachable()
 	}
+}
+
+func (c *Codegen) VisitDefer(d *ast.Defer) int {
+	c.defers = append(c.defers, d)
+
+	return 0
 }
 
 func (c *Codegen) VisitReturn(r *ast.Return) int {
@@ -730,13 +735,19 @@ func (c *Codegen) VisitReturn(r *ast.Return) int {
 }
 
 func (c *Codegen) VisitBreak(_ *ast.Break) int {
-	c.Emitter.Br(c.bLoopBreak)
+	loop := c.loops[len(c.loops)-1]
+
+	c.EmitDefers(loop.deferI)
+	c.Emitter.Br(loop.bBreak)
 
 	return 0
 }
 
 func (c *Codegen) VisitContinue(_ *ast.Continue) int {
-	c.Emitter.Br(c.bLoopContinue)
+	loop := c.loops[len(c.loops)-1]
+
+	c.EmitDefers(loop.deferI)
+	c.Emitter.Br(loop.bContinue)
 
 	return 0
 }
@@ -769,6 +780,8 @@ func (c *Codegen) ReturnValue(value ir.Value) {
 			value = nil
 		}
 	}
+
+	c.EmitDefers(0)
 
 	c.Emitter.Ret(value)
 }

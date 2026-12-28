@@ -98,6 +98,12 @@ func (hi *highlighter) VisitFor(f *ast.For) int {
 	return 0
 }
 
+func (hi *highlighter) VisitDefer(d *ast.Defer) int {
+	hi.VisitStmt(d.Stmt)
+
+	return 0
+}
+
 func (hi *highlighter) VisitForEach(f *ast.ForEach) int {
 	hi.VisitStmt(f.Binding)
 	hi.VisitExpr(f.Expr)

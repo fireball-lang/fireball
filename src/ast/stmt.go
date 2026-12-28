@@ -221,6 +221,24 @@ func (f *ForEach) Children() iter.Seq[Node] {
 
 func (f *ForEach) _isStmt() {}
 
+// Defer
+
+type Defer struct {
+	baseNode
+
+	Stmt Stmt
+}
+
+func (d *Defer) Children() iter.Seq[Node] {
+	return func(yield func(Node) bool) {
+		if !yield(d.Stmt) {
+			return
+		}
+	}
+}
+
+func (d *Defer) _isStmt() {}
+
 // Return
 
 type Return struct {

@@ -52,6 +52,7 @@ const (
 	While
 	For
 	In
+	Defer
 
 	Return
 	Break

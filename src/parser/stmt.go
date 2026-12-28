@@ -31,6 +31,8 @@ func (p *parser) parseStmt() (stmt ast.Stmt, recoverId int) {
 		return p.parseWhile()
 	case lexer.For:
 		return p.parseFor()
+	case lexer.Defer:
+		return p.parseDefer()
 
 	case lexer.Return:
 		return p.parseReturn()
@@ -60,7 +62,7 @@ func (p *parser) parseBlock() (b *ast.Block, recoverId int) {
 
 	// Statements
 	for p.current.Kind != lexer.RightBrace && p.current.Kind != lexer.EOF {
-		myRecoverId := p.pushRecoverPoint(lexer.RightBrace, lexer.Semicolon, lexer.Var, lexer.If, lexer.While, lexer.For, lexer.Return, lexer.Break, lexer.Continue)
+		myRecoverId := p.pushRecoverPoint(lexer.RightBrace, lexer.Semicolon, lexer.Var, lexer.If, lexer.While, lexer.For, lexer.Defer, lexer.Return, lexer.Break, lexer.Continue)
 
 		var stmt ast.Stmt
 		stmt, recoverId = p.parseStmt()
@@ -529,6 +531,42 @@ func (p *parser) parseForClauses() (c forClauses, recoverId int) {
 	return
 }
 
+func (p *parser) parseDefer() (d *ast.Defer, recoverId int) {
+	d = &ast.Defer{}
+	d.Range_.Start = p.current.Range.Start
+	defer func() {
+		d.Range_.End = p.previous.Range.End
+
+		if core.IsNil(d.Stmt) {
+			d.Stmt = p.badStmt()
+		}
+	}()
+
+	recoverId = -1
+
+	// 'defer'
+	if recoverId = p.expect(lexer.Defer, "expected 'defer'"); recoverId >= 0 {
+		return
+	}
+
+	// Stmt
+	if p.current.Kind == lexer.LeftBrace {
+		if d.Stmt, recoverId = p.parseBlock(); recoverId >= 0 {
+			return
+		}
+	} else {
+		if d.Stmt, recoverId = p.parseExpression(); recoverId >= 0 {
+			return
+		}
+
+		if recoverId = p.expect(lexer.Semicolon, "expected ';'"); recoverId >= 0 {
+			return
+		}
+	}
+
+	return
+}
+
 func (p *parser) parseReturn() (r *ast.Return, recoverId int) {
 	r = &ast.Return{}
 	r.Range_.Start = p.current.Range.Start
@@ -607,6 +645,8 @@ func needsSemicolon(stmt ast.Stmt) bool {
 	case *ast.For:
 		return false
 	case *ast.ForEach:
+		return false
+	case *ast.Defer:
 		return false
 
 	case *ast.Return:

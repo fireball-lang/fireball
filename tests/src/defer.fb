@@ -1,0 +1,267 @@
+mod tests::defer_tests;
+
+var deferTrace: i32 = 0;
+
+func push(value: i32) {
+	deferTrace = deferTrace * 10 + value;
+}
+
+struct DeferredBox {
+	#[required]
+	value: i32,
+}
+
+// 1. Reverse order + nested scopes
+func nestedOrder() {
+	deferTrace = 0;
+	defer push(1);
+	{
+		defer push(2);
+		defer push(3);
+		push(4);
+	}
+	push(5);
+}
+
+#[test("defer: reverse order and nested scopes")]
+func testNestedOrder() bool {
+	nestedOrder();
+	return deferTrace == 43251;
+}
+
+// 2. Late binding + initialization at exit
+#[test("defer: late binding and initialization at exit")]
+func testLateBinding() bool {
+	deferTrace = 0;
+	{
+		var box: DeferredBox;
+		defer push(box.value + 10);
+		box = DeferredBox { value: 2 };
+	}
+	return deferTrace == 12;
+}
+
+// 3. Return cleanup + lexical shadowing
+func returnWithShadowing() i32 {
+	deferTrace = 0;
+	var x = 1;
+	defer push(x);
+	{
+		var x = 2;
+		defer push(x);
+		return 7;
+	}
+}
+
+#[test("defer: return cleanup and lexical shadowing")]
+func testReturnWithShadowing() bool {
+	var result = returnWithShadowing();
+	return result == 7 && deferTrace == 21;
+}
+
+// 4. Deferred block body + multiple exit points
+func deferredBlock(flag: bool) i32 {
+	deferTrace = 0;
+	var value = 5;
+	{
+		defer {
+			var local = 4;
+			value = value + local;
+			push(1);
+		}
+
+		if (flag) return value;
+	}
+	return value;
+}
+
+#[test("defer: block body at multiple exits")]
+func testDeferredBlock() bool {
+	var early = deferredBlock(true);
+	var earlyOk = early == 5 && deferTrace == 1;
+
+	var late = deferredBlock(false);
+	var lateOk = late == 9 && deferTrace == 1;
+
+	return earlyOk && lateOk;
+}
+
+// 5. Control flow inside deferred body
+#[test("defer: control flow in deferred body")]
+func testDeferredFlow() bool {
+	deferTrace = 0;
+	{
+		var flag = true;
+		defer {
+			if (flag) { push(1); } else { push(2); }
+		}
+		push(3);
+	}
+	var trueOk = deferTrace == 31;
+
+	deferTrace = 0;
+	{
+		var flag = false;
+		defer {
+			if (flag) { push(1); } else { push(2); }
+		}
+		push(3);
+	}
+	var falseOk = deferTrace == 32;
+
+	return trueOk && falseOk;
+}
+
+// 6. Conditional registration + implicit branch scopes
+#[test("defer: conditional and implicit branch scopes")]
+func testBranchDefer() bool {
+	var take = true;
+	deferTrace = 0;
+	if (take) defer push(1); else defer push(2);
+	push(3);
+	var trueOk = deferTrace == 13;
+
+	take = false;
+	deferTrace = 0;
+	if (take) defer push(1); else defer push(2);
+	push(3);
+	var falseOk = deferTrace == 23;
+
+	return trueOk && falseOk;
+}
+
+// 7. Early exit before defer registration
+func skippedDefer(exit: bool) {
+	deferTrace = 0;
+	if (exit) return;
+	defer push(1);
+}
+
+#[test("defer: skipped by early return")]
+func testSkippedDefer() bool {
+	skippedDefer(true);
+	var exitOk = deferTrace == 0;
+
+	skippedDefer(false);
+	var fallthroughOk = deferTrace == 1;
+
+	return exitOk && fallthroughOk;
+}
+
+// 8. ? propagation cleanup
+func maybeValue(fail: bool) ?i32 {
+	if (fail) return Option:[i32]::none();
+	return 5;
+}
+
+func propagateDefer(fail: bool) ?i32 {
+	deferTrace = 0;
+	defer push(1);
+	{
+		defer push(2);
+		var value = maybeValue(fail)?;
+		return value;
+	}
+}
+
+#[test("defer: propagation cleanup")]
+func testPropagateDefer() bool {
+	var none = propagateDefer(true);
+	var noneOk = none.is_none() && deferTrace == 21;
+
+	var some = propagateDefer(false);
+	var someOk = some.is_some() && some.unwrap() == 5 && deferTrace == 21;
+
+	return noneOk && someOk;
+}
+
+// 9. while: normal, continue, break
+#[test("defer: while loop scope")]
+func testWhileDefer() bool {
+	deferTrace = 0;
+	var i = 0;
+	while (i < 4) {
+		i = i + 1;
+
+		if (i == 1) {
+			defer push(1);
+			continue;
+		}
+
+		if (i == 3) {
+			defer push(3);
+			break;
+		}
+
+		defer push(2);
+	}
+	return deferTrace == 123;
+}
+
+// 10. for: continue cleanup before increment
+func bump(i: i32) i32 {
+	push(9);
+	return i + 1;
+}
+
+#[test("defer: for loop continue before increment")]
+func testForDefer() bool {
+	deferTrace = 0;
+	for (var i = 0; i < 3; i = bump(i)) {
+		defer push(i + 1);
+
+		if (i == 0) continue;
+	}
+	return deferTrace == 192939;
+}
+
+// 11. for-each: per-iteration binding + break
+#[test("defer: for-each loop scope")]
+func testForEachDefer() bool {
+	deferTrace = 0;
+	for (var v in [3]i32 { 1, 2, 3 }) {
+		defer push(v);
+
+		if (v == 2) break;
+	}
+	return deferTrace == 12;
+}
+
+// 12. Unbraced loop body scope
+#[test("defer: unbraced loop body scope")]
+func testBareLoopDefer() bool {
+	deferTrace = 0;
+	for (var i = 0; i < 3; i = i + 1) defer push(i + 1);
+	return deferTrace == 123;
+}
+
+// 13. Match arm scopes
+#[test("defer: match arm scopes")]
+func testMatchDefer() bool {
+	deferTrace = 0;
+	var value = 0;
+	match (value) {
+		0 => { defer push(1); push(2); }
+		_ => defer push(3);
+	}
+	push(4);
+	var armBlockOk = deferTrace == 214;
+
+	value = 1;
+	deferTrace = 0;
+	match (value) {
+		0 => { defer push(1); push(2); }
+		_ => defer push(3);
+	}
+	push(4);
+	var armFallbackOk = deferTrace == 34;
+
+	deferTrace = 0;
+	match (value) {
+		_ => defer push(3);
+	}
+	push(4);
+	var singleFallbackOk = deferTrace == 34;
+
+	return armBlockOk && armFallbackOk && singleFallbackOk;
+}

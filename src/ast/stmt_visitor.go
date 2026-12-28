@@ -10,6 +10,7 @@ type StmtVisitor[T any] interface {
 	VisitWhile(w *While) T
 	VisitFor(f *For) T
 	VisitForEach(f *ForEach) T
+	VisitDefer(d *Defer) T
 
 	VisitReturn(r *Return) T
 	VisitBreak(b *Break) T
@@ -37,6 +38,8 @@ func VisitStmt[V StmtVisitor[T], T any](visitor V, stmt Stmt) T {
 		return visitor.VisitFor(stmt)
 	case *ForEach:
 		return visitor.VisitForEach(stmt)
+	case *Defer:
+		return visitor.VisitDefer(stmt)
 
 	case *Return:
 		return visitor.VisitReturn(stmt)

@@ -100,7 +100,22 @@ func (b *flowBuilder) lowerPostfix(p *ast.Postfix, cur *block) flowResult {
 
 	case ast.PropagateO:
 		result := b.expr(p.Expr, cur)
-		result.exits = flowSequence(result.exits, ExitReturn|ExitFallthrough)
+
+		if b.loweringDefers != 0 {
+			result.exits = flowSequence(result.exits, ExitReturn|ExitFallthrough)
+			return result
+		}
+
+		ret := b.newBlock()
+		b.edge(result.end, ret)
+
+		cleanup := b.lowerDefers(ret, 0)
+		retExits := cleanup.exits
+		if retExits&ExitFallthrough != 0 {
+			retExits = flowSequence(retExits, ExitReturn)
+		}
+
+		result.exits = flowSequence(result.exits, retExits|ExitFallthrough)
 		return result
 
 	default:

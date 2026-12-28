@@ -23,6 +23,7 @@
 "while" @keyword.control.repeat @keyword
 "for" @keyword.control.repeat @keyword
 "in" @keyword.control.repeat @keyword
+"defer" @keyword.control @keyword
 
 "return" @keyword.control.return @keyword
 "break" @keyword.control @keyword

@@ -24,6 +24,8 @@ func (b *flowBuilder) lowerStmt(s ast.Stmt, cur *block) flowResult {
 		return b.lowerFor(s, cur)
 	case *ast.ForEach:
 		return b.lowerForEach(s, cur)
+	case *ast.Defer:
+		return b.lowerDefer(s, cur)
 	case *ast.Return:
 		return b.lowerReturn(s, cur)
 	case *ast.Break:
@@ -41,13 +43,15 @@ func (b *flowBuilder) lowerStmt(s ast.Stmt, cur *block) flowResult {
 func (b *flowBuilder) lowerBlock(s *ast.Block, cur *block) flowResult {
 	result := flowResult{end: cur, exits: ExitFallthrough}
 
+	b.pushScope()
+
 	for _, stmt := range s.Stmts {
 		r := b.stmt(stmt, result.end)
 		result.exits = flowSequence(result.exits, r.exits)
 		result.end = r.end
 	}
 
-	return result
+	return b.popScope(result)
 }
 
 func (b *flowBuilder) lowerVar(s *ast.Var, cur *block) flowResult {
@@ -84,14 +88,22 @@ func (b *flowBuilder) lowerIf(s *ast.If, cur *block) flowResult {
 
 	condition := b.cond(s.Condition, cur, thenEntry, elseEntry)
 
+	b.pushScope()
 	thenResult := b.stmt(s.BranchTrue, thenEntry)
+	thenResult = b.popScope(thenResult)
+
 	b.edge(thenResult.end, join)
 
 	falseExits := ExitFallthrough
 
 	if hasElse {
+		b.pushScope()
+
 		elseResult := b.stmt(s.BranchFalse, elseEntry)
+		elseResult = b.popScope(elseResult)
+
 		b.edge(elseResult.end, join)
+
 		falseExits = elseResult.exits
 	}
 
@@ -118,13 +130,21 @@ func (b *flowBuilder) lowerMatch(s *ast.Match, cur *block) flowResult {
 	var arms Exits
 
 	for _, arm := range s.Arms {
+		b.pushScope()
+
 		armEntry := b.newBlock()
 		b.edge(value.end, armEntry)
 
 		b.declarePatternBindings(armEntry, arm)
 
+		b.pushScope()
 		armResult := b.stmt(arm.Body, armEntry)
+		armResult = b.popScope(armResult)
+
+		armResult = b.popScope(armResult)
+
 		b.edge(armResult.end, join)
+
 		arms |= armResult.exits
 	}
 
@@ -173,9 +193,13 @@ func (b *flowBuilder) lowerWhile(s *ast.While, cur *block) flowResult {
 	b.pushLoop(loopTarget{
 		breakBlock:    exit,
 		continueBlock: header,
+		scopeDepth:    len(b.scopes),
 	})
 
+	b.pushScope()
 	body := b.stmt(s.Body, bodyEntry)
+	body = b.popScope(body)
+
 	b.edge(body.end, header)
 
 	b.popLoop()
@@ -187,6 +211,8 @@ func (b *flowBuilder) lowerWhile(s *ast.While, cur *block) flowResult {
 }
 
 func (b *flowBuilder) lowerFor(s *ast.For, cur *block) flowResult {
+	b.pushScope()
+
 	initializer := b.stmt(s.Initializer, cur)
 
 	header := b.newBlock()
@@ -210,9 +236,13 @@ func (b *flowBuilder) lowerFor(s *ast.For, cur *block) flowResult {
 	b.pushLoop(loopTarget{
 		breakBlock:    exit,
 		continueBlock: incrementEntry,
+		scopeDepth:    len(b.scopes),
 	})
 
+	b.pushScope()
 	body := b.stmt(s.Body, bodyEntry)
+	body = b.popScope(body)
+
 	b.edge(body.end, incrementEntry)
 
 	increment := b.expr(s.Increment, incrementEntry)
@@ -220,13 +250,15 @@ func (b *flowBuilder) lowerFor(s *ast.For, cur *block) flowResult {
 
 	b.popLoop()
 
-	return flowResult{
+	return b.popScope(flowResult{
 		end:   exit,
 		exits: flowSequence(initializer.exits, flowLoop(condition, value, known, body.exits, increment.exits)),
-	}
+	})
 }
 
 func (b *flowBuilder) lowerForEach(s *ast.ForEach, cur *block) flowResult {
+	b.pushScope()
+
 	expr := b.expr(s.Expr, cur)
 
 	header := b.newBlock()
@@ -256,9 +288,13 @@ func (b *flowBuilder) lowerForEach(s *ast.ForEach, cur *block) flowResult {
 	b.pushLoop(loopTarget{
 		breakBlock:    exit,
 		continueBlock: header,
+		scopeDepth:    len(b.scopes),
 	})
 
+	b.pushScope()
 	body := b.stmt(s.Body, bodyEntry)
+	body = b.popScope(body)
+
 	b.edge(body.end, header)
 
 	b.popLoop()
@@ -275,33 +311,78 @@ func (b *flowBuilder) lowerForEach(s *ast.ForEach, cur *block) flowResult {
 		loopExits = ExitFallthrough | (body.exits & ExitReturn)
 	}
 
-	return flowResult{
+	return b.popScope(flowResult{
 		end:   exit,
 		exits: flowSequence(expr.exits, loopExits),
+	})
+}
+
+func (b *flowBuilder) lowerDefer(s *ast.Defer, cur *block) flowResult {
+	b.defers = append(b.defers, s)
+
+	return flowResult{
+		end:   cur,
+		exits: ExitFallthrough,
 	}
 }
 
 func (b *flowBuilder) lowerReturn(s *ast.Return, cur *block) flowResult {
+	if b.loweringDefers != 0 {
+		return flowResult{end: b.newBlock(), exits: ExitReturn}
+	}
+
 	value := b.expr(s.Value, cur)
+	cleanup := b.lowerDefers(value.end, 0)
+
+	after := cleanup.exits
+	if after&ExitFallthrough != 0 {
+		after = flowSequence(after, ExitReturn)
+	}
 
 	return flowResult{
 		end:   b.newBlock(),
-		exits: flowSequence(value.exits, ExitReturn),
+		exits: flowSequence(value.exits, after),
 	}
 }
 
 func (b *flowBuilder) lowerBreak(cur *block) flowResult {
-	if len(b.loops) > 0 {
-		b.edge(cur, b.loops[len(b.loops)-1].breakBlock)
+	if len(b.loops) == 0 {
+		return flowResult{end: b.newBlock(), exits: ExitBreak}
+	}
+	if b.breakEscapesDefer() {
+		return flowResult{end: b.newBlock(), exits: ExitBreak}
 	}
 
-	return flowResult{end: b.newBlock(), exits: ExitBreak}
+	target := b.loops[len(b.loops)-1]
+	cutoff := b.deferCutoff(target.scopeDepth)
+	cleanup := b.lowerDefers(cur, cutoff)
+
+	exits := cleanup.exits
+	if exits&ExitFallthrough != 0 {
+		b.edge(cleanup.end, target.breakBlock)
+		exits = flowSequence(exits, ExitBreak)
+	}
+
+	return flowResult{end: b.newBlock(), exits: exits}
 }
 
 func (b *flowBuilder) lowerContinue(cur *block) flowResult {
-	if len(b.loops) > 0 {
-		b.edge(cur, b.loops[len(b.loops)-1].continueBlock)
+	if len(b.loops) == 0 {
+		return flowResult{end: b.newBlock(), exits: ExitContinue}
+	}
+	if b.breakEscapesDefer() {
+		return flowResult{end: b.newBlock(), exits: ExitContinue}
 	}
 
-	return flowResult{end: b.newBlock(), exits: ExitContinue}
+	target := b.loops[len(b.loops)-1]
+	cutoff := b.deferCutoff(target.scopeDepth)
+	cleanup := b.lowerDefers(cur, cutoff)
+
+	exits := cleanup.exits
+	if exits&ExitFallthrough != 0 {
+		b.edge(cleanup.end, target.continueBlock)
+		exits = flowSequence(exits, ExitContinue)
+	}
+
+	return flowResult{end: b.newBlock(), exits: exits}
 }

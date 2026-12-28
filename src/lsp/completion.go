@@ -1783,13 +1783,17 @@ func (c *completions) EnclosingLocalVar(node ast.Node) {
 	for ; !core.IsNil(node); child, node = node, node.Parent() {
 		switch scope := node.(type) {
 		case *ast.Block:
+			// Deferred statements are analyzed at the end of their scope, so they
+			// can reference locals declared later in the same block.
+			_, inDefer := child.(*ast.Defer)
+
 			for _, stmt := range scope.Stmts {
-				if stmt == child || stmt.Range().Start.GreaterThan(c.cursor) {
+				if !inDefer && (stmt == child || stmt.Range().Start.GreaterThan(c.cursor)) {
 					break
 				}
 
 				if local, ok := stmt.(*ast.Var); ok {
-					c.addLocalVar(local)
+					c.addLocalVar(local, inDefer)
 				}
 			}
 
@@ -1804,11 +1808,11 @@ func (c *completions) EnclosingLocalVar(node ast.Node) {
 				break
 			}
 
-			c.addLocalVar(local)
+			c.addLocalVar(local, false)
 
 		case *ast.ForEach:
 			if child == scope.Body {
-				c.addLocalVar(scope.Binding)
+				c.addLocalVar(scope.Binding, false)
 			}
 
 		case *ast.Arm:
@@ -1819,8 +1823,11 @@ func (c *completions) EnclosingLocalVar(node ast.Node) {
 	}
 }
 
-func (c *completions) addLocalVar(local *ast.Var) {
-	if local == nil || local.Name == nil || local.Name.Token.Text == "" || !c.cursor.GreaterThan(local.Name.Range().End) {
+func (c *completions) addLocalVar(local *ast.Var, allowUndeclared bool) {
+	if local == nil || local.Name == nil || local.Name.Token.Text == "" {
+		return
+	}
+	if !allowUndeclared && !c.cursor.GreaterThan(local.Name.Range().End) {
 		return
 	}
 
@@ -1908,6 +1915,7 @@ func (c *completions) Keywords() {
 		c.addKeyword("match", "match ($1)")
 		c.addKeyword("while", "while ($1)")
 		c.addKeyword("for", "for ($1)")
+		c.addKeyword("defer", "defer $1")
 		c.addKeyword("return", "return $1")
 		c.addKeyword("break", "")
 		c.addKeyword("continue", "")

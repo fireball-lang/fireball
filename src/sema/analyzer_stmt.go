@@ -10,13 +10,13 @@ import (
 // Visitor
 
 func (a *analyzer) VisitBlock(b *ast.Block) int {
-	a.locals.Push()
+	a.PushScope()
 
 	for _, stmt := range b.Stmts {
 		a.AnalyzeStmt(stmt)
 	}
 
-	a.locals.Pop()
+	a.PopScope()
 
 	return 0
 }
@@ -81,8 +81,15 @@ func (a *analyzer) VisitIf(i *ast.If) int {
 	condition := a.AnalyzeExpr(i.Condition)
 	a.ExpectType(types.PrimitiveBool, condition, i.Condition)
 
+	a.PushScope()
 	a.AnalyzeStmt(i.BranchTrue)
-	a.AnalyzeStmt(i.BranchFalse)
+	a.PopScope()
+
+	if !core.IsNil(i.BranchFalse) {
+		a.PushScope()
+		a.AnalyzeStmt(i.BranchFalse)
+		a.PopScope()
+	}
 
 	return 0
 }
@@ -130,11 +137,9 @@ func (a *analyzer) VisitMatch(m *ast.Match) int {
 
 		a.sema.ArmPatterns[arm] = patterns
 
-		a.locals.Push()
+		a.PushScope()
 
-		if union == nil {
-			a.AnalyzeStmt(arm.Body)
-		} else {
+		if union != nil {
 			for _, binding := range union.Bindings {
 				typ := binding.Target.Type
 
@@ -161,13 +166,13 @@ func (a *analyzer) VisitMatch(m *ast.Match) int {
 
 				a.varAccessed[binding.Local] = false
 			}
-
-			a.locals.Push()
-			a.AnalyzeStmt(arm.Body)
-			a.locals.Pop()
 		}
 
-		a.locals.Pop()
+		a.PushScope()
+		a.AnalyzeStmt(arm.Body)
+		a.PopScope()
+
+		a.PopScope()
 	}
 
 	// Analyze fallback arm
@@ -188,15 +193,19 @@ func (a *analyzer) VisitWhile(w *ast.While) int {
 	condition := a.AnalyzeExpr(w.Condition)
 	a.ExpectType(types.PrimitiveBool, condition, w.Condition)
 
-	a.loop++
+	a.DeferScope().loopDepth++
+
+	a.PushScope()
 	a.AnalyzeStmt(w.Body)
-	a.loop--
+	a.PopScope()
+
+	a.DeferScope().loopDepth--
 
 	return 0
 }
 
 func (a *analyzer) VisitFor(f *ast.For) int {
-	a.locals.Push()
+	a.PushScope()
 
 	a.AnalyzeStmt(f.Initializer)
 
@@ -207,17 +216,21 @@ func (a *analyzer) VisitFor(f *ast.For) int {
 
 	a.AnalyzeExpr(f.Increment)
 
-	a.loop++
-	a.AnalyzeStmt(f.Body)
-	a.loop--
+	a.DeferScope().loopDepth++
 
-	a.locals.Pop()
+	a.PushScope()
+	a.AnalyzeStmt(f.Body)
+	a.PopScope()
+
+	a.DeferScope().loopDepth--
+
+	a.PopScope()
 
 	return 0
 }
 
 func (a *analyzer) VisitForEach(f *ast.ForEach) int {
-	a.locals.Push()
+	a.PushScope()
 
 	// Expr
 	expr := a.AnalyzeExpr(f.Expr)
@@ -321,16 +334,30 @@ func (a *analyzer) VisitForEach(f *ast.ForEach) int {
 	a.varAccessed[f.Binding] = false
 
 	// Body
-	a.loop++
-	a.AnalyzeStmt(f.Body)
-	a.loop--
+	a.DeferScope().loopDepth++
 
-	a.locals.Pop()
+	a.PushScope()
+	a.AnalyzeStmt(f.Body)
+	a.PopScope()
+
+	a.DeferScope().loopDepth--
+
+	a.PopScope()
+
+	return 0
+}
+
+func (a *analyzer) VisitDefer(d *ast.Defer) int {
+	a.defers = append(a.defers, d)
 
 	return 0
 }
 
 func (a *analyzer) VisitReturn(r *ast.Return) int {
+	if len(a.deferScopes) > 1 {
+		a.Error(r, "'return' cannot be inside a defer")
+	}
+
 	if core.IsNil(r.Value) {
 		switch {
 		case a.funcType.Returns == types.NeverType:
@@ -357,16 +384,26 @@ func (a *analyzer) VisitReturn(r *ast.Return) int {
 }
 
 func (a *analyzer) VisitBreak(b *ast.Break) int {
-	if a.loop == 0 {
-		a.Error(b, "'break' needs to be inside a loop")
+	if a.DeferScope().loopDepth == 0 {
+		msg := "'break' needs to be inside a loop"
+		if len(a.deferScopes) > 1 {
+			msg = "'break' cannot escape a defer"
+		}
+
+		a.Error(b, msg)
 	}
 
 	return 0
 }
 
 func (a *analyzer) VisitContinue(c *ast.Continue) int {
-	if a.loop == 0 {
-		a.Error(c, "'continue' needs to be inside a loop")
+	if a.DeferScope().loopDepth == 0 {
+		msg := "'continue' needs to be inside a loop"
+		if len(a.deferScopes) > 1 {
+			msg = "'continue' cannot escape a defer"
+		}
+
+		a.Error(c, msg)
 	}
 
 	return 0

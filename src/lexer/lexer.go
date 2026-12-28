@@ -392,6 +392,8 @@ func (l *Lexer) keywordIdentifier() Token {
 		token.Kind = For
 	case "in":
 		token.Kind = In
+	case "defer":
+		token.Kind = Defer
 
 	case "return":
 		token.Kind = Return

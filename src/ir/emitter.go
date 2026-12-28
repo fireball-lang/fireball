@@ -59,6 +59,10 @@ func (e *Emitter) GetLocMetaRef() MetaRef {
 	return e.locRef
 }
 
+func (e *Emitter) Terminated() bool {
+	return e.skip
+}
+
 func (e *Emitter) Begin(block *Block) {
 	e.block = block
 	e.skip = false

@@ -668,6 +668,10 @@ func (a *analyzer) VisitPostfix(p *ast.Postfix) ExprInfo {
 			a.Error(p, "can only propagate from a function that returns 'core::Option', not '%s'", a.funcType.Returns)
 		}
 
+		if len(a.deferScopes) > 1 {
+			a.Error(p, "propagation operator cannot be inside a defer")
+		}
+
 		return ExprInfo{Type: inner}
 
 	case ast.Spread:

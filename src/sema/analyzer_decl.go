@@ -689,7 +689,7 @@ func (a *analyzer) VisitFunc(f *ast.Func) {
 
 func (a *analyzer) VisitFuncInner(f *ast.Func, typ *types.Func, receiverTyp types.Type) {
 	// Params
-	a.locals.Push()
+	a.PushScope()
 
 	paramI := 0
 
@@ -740,7 +740,9 @@ func (a *analyzer) VisitFuncInner(f *ast.Func, typ *types.Func, receiverTyp type
 		}
 	}
 
+	a.deferScopes = append(a.deferScopes, deferScope{})
 	a.AnalyzeStmt(f.Body)
+	a.deferScopes = a.deferScopes[:0]
 
 	for node, accessed := range a.varAccessed {
 		var kind string
@@ -768,7 +770,7 @@ func (a *analyzer) VisitFuncInner(f *ast.Func, typ *types.Func, receiverTyp type
 	a.varAccessed = nil
 	a.funcType = nil
 
-	a.locals.Pop()
+	a.PopScope()
 
 	// Return
 	if !core.IsNil(f.Body) {

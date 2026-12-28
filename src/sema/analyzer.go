@@ -7,6 +7,7 @@ import (
 	"fireball/symbols"
 	"fireball/types"
 	"reflect"
+	"slices"
 )
 
 type analyzer struct {
@@ -23,7 +24,16 @@ type analyzer struct {
 
 	funcType    *types.Func
 	varAccessed map[ast.Node]bool
-	loop        int
+
+	// the first entry is an "implicit" scope created by the function
+	deferScopes []deferScope
+
+	defers            []*ast.Defer
+	scopeDeferIndices []int
+}
+
+type deferScope struct {
+	loopDepth int
 }
 
 var fileAllowedAttributes = []reflect.Type{
@@ -116,6 +126,30 @@ func Analyze(ctx *Context, file *ast.File, root symbols.Scope, topLevelModule, p
 }
 
 // Utils
+
+func (a *analyzer) DeferScope() *deferScope {
+	return &a.deferScopes[len(a.deferScopes)-1]
+}
+
+func (a *analyzer) PushScope() {
+	a.locals.Push()
+	a.scopeDeferIndices = append(a.scopeDeferIndices, len(a.defers))
+}
+
+func (a *analyzer) PopScope() {
+	deferI := a.scopeDeferIndices[len(a.scopeDeferIndices)-1]
+
+	for _, d := range slices.Backward(slices.Clone(a.defers[deferI:])) {
+		a.deferScopes = append(a.deferScopes, deferScope{})
+		a.AnalyzeStmt(d.Stmt)
+		a.deferScopes = a.deferScopes[:len(a.deferScopes)-1]
+	}
+
+	a.locals.Pop()
+
+	a.defers = a.defers[:deferI]
+	a.scopeDeferIndices = a.scopeDeferIndices[:len(a.scopeDeferIndices)-1]
+}
 
 func (a *analyzer) ExpectPrimitiveClass(predicate func(kind types.PrimitiveKind) bool, className string, expr ExprInfo, node ast.Node) types.Type {
 	if expr.Invalid() {

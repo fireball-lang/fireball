@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -34,7 +35,6 @@ type Codegen struct {
 	CompTime  bool
 	NoRedZone bool
 
-	scope       symbolScope
 	stringCount uint32
 
 	Types   *TypeCache
@@ -55,10 +55,20 @@ type Codegen struct {
 
 	bitcastSlots map[ir.TypeInfo]ir.Value
 
-	bLoopBreak    *ir.Block
-	bLoopContinue *ir.Block
+	loops []loopTarget
+
+	locals            map[ast.Node]ir.Value
+	defers            []*ast.Defer
+	scopeDeferIndices []int
 
 	pendingInstantiations []pendingInstantiation
+}
+
+type loopTarget struct {
+	bBreak    *ir.Block
+	bContinue *ir.Block
+
+	deferI int
 }
 
 type functionData struct {
@@ -141,14 +151,10 @@ func Generate(ctx *sema.Context, file *ast.File, arch abi.Arch, callConv abi.Cal
 
 	// Generate
 
-	c.scope.Push()
-
 	c.Declarations(file)
 	c.VTables(file)
 	c.TypeInfos(file)
 	c.Definitions(file)
-
-	c.scope.Pop()
 
 	c.Instantiations()
 
@@ -162,7 +168,7 @@ func (c *Codegen) Declarations(file *ast.File) {
 		switch decl := decl.(type) {
 		case *ast.GlobalVar:
 			typ := c.Sema.NodeTypes[decl]
-			c.scope.Add(decl.Name().Token.Text, c.CreateGlobalVar(decl, typ, false))
+			c.CreateGlobalVar(decl, typ, false)
 
 		case *ast.Impl:
 			var in *types.Interface
@@ -180,7 +186,7 @@ func (c *Codegen) Declarations(file *ast.File) {
 		case *ast.Func:
 			if !c.HasTypeParams(decl) && ast.GetAttribute[*ast.Intrinsic](decl) == nil {
 				typ := c.Sema.NodeTypes[decl].(*types.Func)
-				c.scope.Add(decl.Name().Token.Text, c.CreateFunction(decl, typ, false, nil))
+				c.CreateFunction(decl, typ, false, nil)
 			}
 		}
 	}
@@ -665,6 +671,35 @@ func FuncLinkName(f *ast.Func, typ *types.Func, in *types.Interface) string {
 	}
 
 	return sb.String()
+}
+
+func (c *Codegen) PushScope(ref ir.MetaRef) {
+	c.Emitter.PushScope(ref)
+	c.scopeDeferIndices = append(c.scopeDeferIndices, len(c.defers))
+}
+
+func (c *Codegen) PopScope() {
+	deferI := c.scopeDeferIndices[len(c.scopeDeferIndices)-1]
+	c.EmitDefers(deferI)
+
+	c.Emitter.PopScope()
+
+	c.defers = c.defers[:deferI]
+	c.scopeDeferIndices = c.scopeDeferIndices[:len(c.scopeDeferIndices)-1]
+}
+
+func (c *Codegen) EmitDefers(keep int) {
+	if c.Emitter.Terminated() {
+		return
+	}
+
+	for _, d := range slices.Backward(slices.Clone(c.defers[keep:])) {
+		c.GenerateStmt(d.Stmt)
+
+		if c.Emitter.Terminated() {
+			return
+		}
+	}
 }
 
 // GetAssociatedConst returns the global variable for an associated constant.
