@@ -247,12 +247,20 @@ func (b *flowBuilder) dropReceiverDecl(c *ast.Call) ast.Node {
 	return b.localDecl(ident)
 }
 
+func (b *flowBuilder) nodeType(node ast.Node) types.Type {
+	if file, ok := b.ctx.Files[ast.GetFile(node)]; ok {
+		return file.NodeTypes[node]
+	}
+
+	return nil
+}
+
 func (b *flowBuilder) isDropMethod(fn *ast.Func) bool {
 	drop := b.ctx.Builtins.Drop.AsImmutable()
 
 	switch parent := fn.Parent().(type) {
 	case *ast.Interface:
-		in, ok := b.sema.NodeTypes[parent].(*types.Interface)
+		in, ok := b.nodeType(parent).(*types.Interface)
 		return ok && in.AsImmutable() == drop
 
 	case *ast.Impl:
@@ -260,7 +268,7 @@ func (b *flowBuilder) isDropMethod(fn *ast.Func) bool {
 			return false
 		}
 
-		in, ok := b.sema.NodeTypes[parent.Interface].(*types.Interface)
+		in, ok := b.nodeType(parent.Interface).(*types.Interface)
 		return ok && in.AsImmutable() == drop
 
 	default:
