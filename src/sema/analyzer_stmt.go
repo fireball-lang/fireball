@@ -377,7 +377,11 @@ func (a *analyzer) VisitReturn(r *ast.Return) int {
 			a.Error(r, "cannot return normally from a never-returning function")
 		}
 	} else {
-		a.ExpectType(a.funcType.Returns, value, r.Value)
+		if a.ExpectType(a.funcType.Returns, value, r.Value) {
+			if value.Type == types.PrimitiveVoid {
+				a.Error(r, "cannot return 'void'")
+			}
+		}
 	}
 
 	return 0

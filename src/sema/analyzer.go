@@ -172,12 +172,15 @@ func (a *analyzer) ExpectPrimitiveClass(predicate func(kind types.PrimitiveKind)
 	return types.Invalid
 }
 
-func (a *analyzer) ExpectType(typ types.Type, expr ExprInfo, node ast.Node) {
+func (a *analyzer) ExpectType(typ types.Type, expr ExprInfo, node ast.Node) bool {
 	if typ != types.Invalid && !expr.Invalid() {
 		if _, ok := GetImplicitCast(a.ctx, expr, typ); !ok {
 			a.Error(node, "expected '%s', got '%s'", typ, expr.Type)
+			return false
 		}
 	}
+
+	return true
 }
 
 func (a *analyzer) ExpectCallArgType(typ types.Type, expr ExprInfo, node ast.Expr) {
