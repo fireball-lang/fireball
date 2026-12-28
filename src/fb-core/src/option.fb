@@ -44,3 +44,11 @@ impl[T: Eq[T]] Option[T] : Eq[Option[T]] {
 		return self.value.eq(other.value);
 	}
 }
+
+impl[T: mut Drop] Option[T] : Drop {
+	pub func drop(mut self) {
+		if (self.has_value) {
+			self.value.drop();
+		}
+	}
+}
