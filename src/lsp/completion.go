@@ -1753,7 +1753,12 @@ func (c *completions) EnclosingDecl(decl ast.Decl) {
 		c.EnclosingAssociatedConst(decl.AssociatedConsts)
 
 	case *ast.Func:
-		c.EnclosingDecl(ast.GetClosestParent[*ast.Impl](decl))
+		if impl := ast.GetClosestParent[*ast.Impl](decl); impl != nil {
+			c.EnclosingDecl(impl)
+		} else if in := ast.GetClosestParent[*ast.Interface](decl); in != nil {
+			c.EnclosingDecl(in)
+		}
+
 		c.TypeParams(decl.TypeParams)
 		c.EnclosingReceiver(decl.Receiver)
 
@@ -1878,17 +1883,36 @@ func (c *completions) EnclosingReceiver(receiver *ast.Receiver) {
 		return
 	}
 
-	impl := ast.GetClosestParent[*ast.Impl](receiver)
 	prefix := "&"
 
 	if receiver.Mutable {
 		prefix = "mut &"
 	}
 
+	detail := ""
+
+	if impl := ast.GetClosestParent[*ast.Impl](receiver); impl != nil {
+		detail = prefix + typeString(c.file, c.root, impl, impl.Type)
+	} else if in := ast.GetClosestParent[*ast.Interface](receiver); in != nil {
+		if typ, ok := c.file.Sema.NodeTypes[in]; ok {
+			if inTyp, ok := typ.(*types.Interface); ok && inTyp.SelfParam != nil {
+				detail = prefix + visibleTypeString(c.file, c.root, inTyp.SelfParam)
+			}
+		}
+
+		if detail == "" {
+			detail = prefix + "Self"
+		}
+	} else {
+		// Parse error recovery can leave a receiver without an enclosing
+		// impl or interface. Don't offer 'self' in that case.
+		return
+	}
+
 	c.AddPriority(protocol.CompletionItem{
 		Kind:   protocol.CompletionItemKindVariable,
 		Label:  "self",
-		Detail: protocol.NewOptional(prefix + typeString(c.file, c.root, impl, impl.Type)),
+		Detail: protocol.NewOptional(detail),
 	}, completionPriorityParam)
 }
 
