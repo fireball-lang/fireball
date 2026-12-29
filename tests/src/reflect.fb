@@ -362,3 +362,254 @@ func typeofNestedTupleElement() bool {
 func typeofTupleNotDecl() bool {
 	return !typeof((i32, i64)).kind.is_decl();
 }
+
+// ── implementation metadata fixtures ─────────────────────────────────────────
+
+interface Factory {
+	func make() i32;
+}
+
+interface Builder {
+	func value(self) i32;
+	func doubled(self) i32;
+	func with_bias(base: i32) i32;
+}
+
+struct Widget {
+	value: i32,
+}
+
+impl Widget : Factory {
+	func make() i32 {
+		return 10;
+	}
+}
+
+impl Widget : Builder {
+	func value(self) i32 {
+		return self.value;
+	}
+
+	func doubled(self) i32 {
+		return self.value * 2;
+	}
+
+	func with_bias(base: i32) i32 {
+		return base + 1;
+	}
+}
+
+interface Producer[T] {
+	func produce(self) T;
+}
+
+struct ProducerBox[T] {
+	value: T,
+}
+
+impl[T] ProducerBox[T] : Producer[T] {
+	func produce(self) T {
+		return self.value;
+	}
+}
+
+func findImpl(impls: []Implementation, iface: &TypeInfo) i32 {
+	for (var i = 0u; i < impls.size; i++) {
+		if (impls[i].type_info == iface) return i as i32;
+	}
+
+	return -1;
+}
+
+func findMethod(methods: []Method, name: StringView) i32 {
+	for (var i = 0u; i < methods.size; i++) {
+		if (methods[i].name == name) return i as i32;
+	}
+
+	return -1;
+}
+
+func checkLabelNamedImplementation(info: &TypeInfo) bool {
+	var iface = typeof(Named);
+	if (!info.implements(iface) || info.get_vtable(iface).is_none()) return false;
+
+	var idx = findImpl(info.implementations, iface);
+	if (idx < 0) return false;
+
+	var implementation = info.implementations[idx as u32];
+	if (implementation.type_info != iface || (implementation.vtable as u64) == 0u || implementation.methods.size != 1u) return false;
+
+	var methodIdx = findMethod(implementation.methods, "name");
+	if (methodIdx < 0) return false;
+
+	var method = implementation.methods[methodIdx as u32];
+	if (method.static || (method.ref as u64) == 0u) return false;
+
+	var label = Label { text: "ptr" };
+	var f = (method.ref as *void) as func(&Label) StringView;
+	return f(&label) == "ptr";
+}
+
+// ── interface implementation metadata ────────────────────────────────────────
+
+#[test("typeof Named interface metadata")]
+func interfaceMetadata() bool {
+	var iface = typeof(Named);
+	return iface.kind == TypeKind::Interface
+		&& iface.name == "tests::reflect::Named"
+		&& iface.decl_name() == "Named";
+}
+
+#[test("Label implementation entry for Named")]
+func labelImplementationEntry() bool {
+	var info = typeof(Label);
+	var iface = typeof(Named);
+
+	if (!info.implements(iface)) return false;
+
+	var idx = findImpl(info.implementations, iface);
+	if (idx < 0) return false;
+
+	var implementation = info.implementations[idx as u32];
+	var vtable = info.get_vtable(iface);
+
+	return implementation.type_info == iface
+		&& (implementation.vtable as u64) != 0u
+		&& vtable.is_some()
+		&& (vtable.unwrap() as u64) == (implementation.vtable as u64);
+}
+
+#[test("Label implementation method metadata")]
+func labelImplementationMethods() bool {
+	var info = typeof(Label);
+	var idx = findImpl(info.implementations, typeof(Named));
+	if (idx < 0) return false;
+
+	var methods = info.implementations[idx as u32].methods;
+	if (methods.size != 1u) return false;
+
+	var methodIdx = findMethod(methods, "name");
+	if (methodIdx < 0) return false;
+
+	var method = methods[methodIdx as u32];
+	if (method.static || (method.ref as u64) == 0u) return false;
+
+	var label = Label { text: "hello" };
+	var f = (method.ref as *void) as func(&Label) StringView;
+	return f(&label) == "hello";
+}
+
+#[test("static-only implementation methods")]
+func staticOnlyImplementation() bool {
+	var info = typeof(Widget);
+	var iface = typeof(Factory);
+
+	var idx = findImpl(info.implementations, iface);
+	if (idx < 0) return false;
+
+	var implementation = info.implementations[idx as u32];
+	if (implementation.type_info != iface || implementation.methods.size != 1u) return false;
+
+	var methodIdx = findMethod(implementation.methods, "make");
+	if (methodIdx < 0) return false;
+
+	var method = implementation.methods[methodIdx as u32];
+	var vtable = info.get_vtable(iface);
+	if (!method.static || (method.ref as u64) == 0u) return false;
+	if (vtable.is_none() || (vtable.unwrap() as u64) != 0u) return false;
+
+	var f = (method.ref as *void) as func() i32;
+	return f() == 10;
+}
+
+#[test("Builder implementation method flags")]
+func builderImplementationMethodFlags() bool {
+	var info = typeof(Widget);
+	var idx = findImpl(info.implementations, typeof(Builder));
+	if (idx < 0) return false;
+
+	var methods = info.implementations[idx as u32].methods;
+	if (methods.size != 3u) return false;
+
+	var valueIdx = findMethod(methods, "value");
+	var doubledIdx = findMethod(methods, "doubled");
+	var biasIdx = findMethod(methods, "with_bias");
+	if (valueIdx < 0 || doubledIdx < 0 || biasIdx < 0) return false;
+
+	return !methods[valueIdx as u32].static
+		&& !methods[doubledIdx as u32].static
+		&& methods[biasIdx as u32].static;
+}
+
+#[test("Builder method refs call concrete implementations")]
+func builderImplementationCalls() bool {
+	var info = typeof(Widget);
+	var idx = findImpl(info.implementations, typeof(Builder));
+	if (idx < 0) return false;
+
+	var methods = info.implementations[idx as u32].methods;
+	var valueIdx = findMethod(methods, "value");
+	var doubledIdx = findMethod(methods, "doubled");
+	var biasIdx = findMethod(methods, "with_bias");
+	if (valueIdx < 0 || doubledIdx < 0 || biasIdx < 0) return false;
+
+	var valueMethod = methods[valueIdx as u32];
+	var doubledMethod = methods[doubledIdx as u32];
+	var biasMethod = methods[biasIdx as u32];
+	if ((valueMethod.ref as u64) == 0u || (doubledMethod.ref as u64) == 0u || (biasMethod.ref as u64) == 0u) return false;
+
+	var valueFn = (valueMethod.ref as *void) as func(&Widget) i32;
+	var doubledFn = (doubledMethod.ref as *void) as func(&Widget) i32;
+	var biasFn = (biasMethod.ref as *void) as func(i32) i32;
+
+	var widget = Widget { value: 21 };
+	return valueFn(&widget) == 21 && doubledFn(&widget) == 42 && biasFn(41) == 42;
+}
+
+#[test("generic interface implementation methods")]
+func genericImplementationMethods() bool {
+	var info = typeof(ProducerBox[i32]);
+	var iface = typeof(Producer[i32]);
+	if (!info.implements(iface) || info.implements(typeof(Producer[i64]))) return false;
+
+	var idx = findImpl(info.implementations, iface);
+	if (idx < 0) return false;
+
+	var implementation = info.implementations[idx as u32];
+	if (implementation.type_info != iface || implementation.methods.size != 1u) return false;
+
+	var methodIdx = findMethod(implementation.methods, "produce");
+	if (methodIdx < 0) return false;
+
+	var method = implementation.methods[methodIdx as u32];
+	if (method.static || (method.ref as u64) == 0u) return false;
+
+	var box = ProducerBox:[i32] { value: 37 };
+	var f = (method.ref as *void) as func(&ProducerBox[i32]) i32;
+	return f(&box) == 37;
+}
+
+#[test("pointer and reference inherit implementation metadata")]
+func pointerReferenceImplementationMetadata() bool {
+	return checkLabelNamedImplementation(typeof(&Label))
+		&& checkLabelNamedImplementation(typeof(*Label));
+}
+
+#[test("marker interface implementation metadata")]
+func markerImplementationMetadata() bool {
+	var info = typeof(Point);
+	var iface = typeof(any);
+
+	var idx = findImpl(info.implementations, iface);
+	if (idx < 0) return false;
+
+	var implementation = info.implementations[idx as u32];
+	var vtable = info.get_vtable(iface);
+
+	return info.implements(iface)
+		&& implementation.type_info == iface
+		&& implementation.methods.size == 0u
+		&& (implementation.vtable as u64) == 0u
+		&& vtable.is_some()
+		&& (vtable.unwrap() as u64) == 0u;
+}

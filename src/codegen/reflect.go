@@ -6,6 +6,7 @@ import (
 	"fireball/ast"
 	"fireball/core"
 	"fireball/ir"
+	"fireball/symbols"
 	"fireball/types"
 	"fmt"
 	"slices"
@@ -14,7 +15,7 @@ import (
 )
 
 func (c *Codegen) GetTypeInfo(typ types.Type) ir.Value {
-	name := TypeInfoLinkName(typ, "type_info")
+	name := TypeInfoLinkName("type_info", typ, nil)
 
 	// Check already existing type infos
 	if gVar := c.Module.GetGlobalVar(name); gVar != nil {
@@ -63,7 +64,7 @@ func (c *Codegen) GetVTable(in *types.Interface, typ types.Type) ir.Value {
 		return c.CreateVTable(typ, in, true)
 	}
 
-	name := VTableLinkName(in, typ)
+	name := TypeInfoLinkName("vtable", typ, in)
 
 	// Check already existing vtables
 	if gVar := c.Module.GetGlobalVar(name); gVar != nil {
@@ -93,7 +94,7 @@ func (c *Codegen) GetVTable(in *types.Interface, typ types.Type) ir.Value {
 func (c *Codegen) CreateVTable(typ types.Type, in *types.Interface, linkOnce bool) *ir.GlobalVar {
 	// Vtables are keyed on the canonical (non-mutable) interface.
 	in = in.AsImmutable()
-	name := VTableLinkName(in, typ)
+	name := TypeInfoLinkName("vtable", typ, in)
 
 	gVar := c.Module.GetGlobalVar(name)
 
@@ -129,7 +130,7 @@ func (c *Codegen) CreateVTableInitializer(typ types.Type, in *types.Interface) i
 	ab := c.Array(t.Fields[1].Type.(*types.Array))
 
 	for _, im := range in.InstanceMethods {
-		ab.Add(c.VtableMethod(typ, in, im))
+		ab.Add(c.VtableMethod(typ, in, im, false))
 	}
 
 	sb.Set("methods", ab.Build())
@@ -147,8 +148,17 @@ func (c *Codegen) VtableStruct(in *types.Interface) *types.Struct {
 	}}
 }
 
-func (c *Codegen) VtableMethod(typ types.Type, in *types.Interface, im types.Method) ir.Value {
-	sym, subs, ok := c.Ctx.TypeEnv.GetInstanceMethodWithSubs(typ, im.Name)
+func (c *Codegen) VtableMethod(typ types.Type, in *types.Interface, im types.Method, static bool) ir.Value {
+	var sym symbols.Symbol
+	var subs []types.Substitution
+	var ok bool
+
+	if static {
+		sym, subs, ok = c.Ctx.TypeEnv.GetStaticMethodWithSubs(typ, im.Name)
+	} else {
+		sym, subs, ok = c.Ctx.TypeEnv.GetInstanceMethodWithSubs(typ, im.Name)
+	}
+
 	if !ok {
 		panic(fmt.Sprintf("codegen.vtableMethod() - interface method '%s' not found on '%s'", im.Name, typ))
 	}
@@ -164,7 +174,7 @@ func (c *Codegen) VtableMethod(typ types.Type, in *types.Interface, im types.Met
 }
 
 func (c *Codegen) CreateTypeInfo(typ types.Type, linkOnce bool) *ir.GlobalVar {
-	name := TypeInfoLinkName(typ, "type_info")
+	name := TypeInfoLinkName("type_info", typ, nil)
 	gVar := c.Module.GetGlobalVar(name)
 
 	if gVar == nil {
@@ -285,7 +295,6 @@ func (c *Codegen) CreateTypeInfoInitializer(typ types.Type, linkOnce bool) ir.Va
 		}
 
 		implementationsSb := c.Struct(field.Type.(*types.Struct))
-
 		implementations := c.CreateTypeInfoImplementations(typ, linkOnce)
 
 		if implementations != nil {
@@ -404,10 +413,73 @@ func (c *Codegen) CreateTypeInfoImplementations(typ types.Type, linkOnce bool) *
 		sb.Set("type_info", c.GetTypeInfo(in))
 		sb.Set("vtable", vtable)
 
+		field := c.Ctx.Builtins.Implementation.Field("methods")
+		if field == nil {
+			panic("codegen.Codegen.CreateTypeInfo() - Failed to find 'methods' field on 'core::Implementation'")
+		}
+
+		methodsSb := c.Struct(field.Type.(*types.Struct))
+		methods := c.CreateMethods(typ, in, linkOnce)
+
+		if methods != nil {
+			methodsSb.Set("ptr", methods)
+
+			size := &ir.Integer{Typ: ir.I64, Value: core.Unsigned(false, uint64(methods.Typ.(*ir.ArrayType).Length))}
+			methodsSb.Set("size", size)
+		}
+
+		sb.Set("methods", methodsSb.Build())
+
 		ab.Add(sb.Build())
 	}
 
-	name := TypeInfoLinkName(typ, "type_info_implementations")
+	name := TypeInfoLinkName("type_info_implementations", typ, nil)
+
+	flags := ir.Constant
+	if linkOnce {
+		flags |= ir.LinkOnce
+	}
+
+	return c.GlobalVar(name, flags, ab.Build())
+}
+
+func (c *Codegen) CreateMethods(typ types.Type, in *types.Interface, linkOnce bool) *ir.GlobalVar {
+	if len(in.StaticMethods) == 0 && len(in.InstanceMethods) == 0 {
+		return nil
+	}
+
+	ab := c.Array(&types.Array{
+		Size:    uint32(len(in.StaticMethods) + len(in.InstanceMethods)),
+		Element: c.Ctx.Builtins.Method,
+	})
+
+	t := typ
+
+	if pointee, ok := getPointee(t); ok {
+		t = pointee
+	}
+
+	for _, method := range in.StaticMethods {
+		sb := c.Struct(c.Ctx.Builtins.Method)
+
+		sb.Set("name", c.StringView([]rune(method.Name)))
+		sb.Set("static", ir.True)
+		sb.Set("ref", c.VtableMethod(t, in, method, true))
+
+		ab.Add(sb.Build())
+	}
+
+	for _, method := range in.InstanceMethods {
+		sb := c.Struct(c.Ctx.Builtins.Method)
+
+		sb.Set("name", c.StringView([]rune(method.Name)))
+		sb.Set("static", ir.False)
+		sb.Set("ref", c.VtableMethod(t, in, method, false))
+
+		ab.Add(sb.Build())
+	}
+
+	name := TypeInfoLinkName("type_info_methods", typ, in)
 
 	flags := ir.Constant
 	if linkOnce {
@@ -441,7 +513,7 @@ func (c *Codegen) CreateTypeInfoTupleFields(typ *types.Tuple, linkOnce bool) *ir
 		ab.Add(sb.Build())
 	}
 
-	name := TypeInfoLinkName(typ, "type_info_tuple_types")
+	name := TypeInfoLinkName("type_info_tuple_types", typ, nil)
 
 	flags := ir.Constant
 	if linkOnce {
@@ -461,7 +533,7 @@ func (c *Codegen) CreateTypeInfoParameters(typ *types.Func, linkOnce bool) *ir.G
 		ab.Add(c.GetTypeInfo(param))
 	}
 
-	name := TypeInfoLinkName(typ, "type_info_parameters")
+	name := TypeInfoLinkName("type_info_parameters", typ, nil)
 
 	flags := ir.Constant
 	if linkOnce {
@@ -492,7 +564,7 @@ func (c *Codegen) CreateTypeInfoEnumCases(typ *types.Enum, linkOnce bool) *ir.Gl
 		ab.Add(sb.Build())
 	}
 
-	name := TypeInfoLinkName(typ, "type_info_enum_cases")
+	name := TypeInfoLinkName("type_info_enum_cases", typ, nil)
 
 	flags := ir.Constant
 	if linkOnce {
@@ -516,7 +588,7 @@ func (c *Codegen) CreateTypeInfoUnionCases(typ *types.Union, linkOnce bool) *ir.
 		ab.Add(sb.Build())
 	}
 
-	name := TypeInfoLinkName(typ, "type_info_union_cases")
+	name := TypeInfoLinkName("type_info_union_cases", typ, nil)
 
 	flags := ir.Constant
 	if linkOnce {
@@ -552,7 +624,7 @@ func (c *Codegen) CreateTypeInfoFields(typ *types.Struct, linkOnce bool) *ir.Glo
 		ab.Add(sb.Build())
 	}
 
-	name := TypeInfoLinkName(typ, "type_info_fields")
+	name := TypeInfoLinkName("type_info_fields", typ, nil)
 
 	flags := ir.Constant
 	if linkOnce {
@@ -562,79 +634,7 @@ func (c *Codegen) CreateTypeInfoFields(typ *types.Struct, linkOnce bool) *ir.Glo
 	return c.GlobalVar(name, flags, ab.Build())
 }
 
-func VTableLinkName(in *types.Interface, typ types.Type) string {
-	if null, ok := typ.(*types.Null); ok {
-		typ = null.Underlying()
-	}
-
-	sb := strings.Builder{}
-	sb.WriteString("fb$vtable$")
-
-	var name string
-	var substitutions []types.Substitution
-
-	switch typ := typ.(type) {
-	case *types.Never, *types.Primitive, *types.Array, *types.Tuple, *types.Reference, *types.Pointer, *types.Func, *types.Enum:
-		name = typ.String()
-
-	case *types.Struct:
-		name = typ.Name
-		substitutions = typ.Substitutions
-
-	case *types.Union:
-		name = typ.Name
-		substitutions = typ.Substitutions
-
-	case *types.Interface:
-		name = typ.Name
-		substitutions = typ.Substitutions
-
-	default:
-		panic("codegen.VTableLinkName() - Invalid type")
-	}
-
-	// Concrete type path
-	sb.WriteString(name)
-
-	// Concrete type args
-	if len(substitutions) > 0 {
-		sb.WriteString("[")
-
-		for i, sub := range substitutions {
-			if i > 0 {
-				sb.WriteRune(',')
-			}
-
-			sb.WriteString(sub.Type.String())
-		}
-
-		sb.WriteRune(']')
-	}
-
-	sb.WriteRune('$')
-
-	// Interface type path
-	sb.WriteString(in.Name)
-
-	// Interface type args
-	if in.Generic != nil {
-		sb.WriteString("[")
-
-		for i, sub := range in.Substitutions {
-			if i > 0 {
-				sb.WriteRune(',')
-			}
-
-			sb.WriteString(sub.Type.String())
-		}
-
-		sb.WriteRune(']')
-	}
-
-	return sb.String()
-}
-
-func TypeInfoLinkName(typ types.Type, kind string) string {
+func TypeInfoLinkName(kind string, typ types.Type, in *types.Interface) string {
 	if null, ok := typ.(*types.Null); ok {
 		typ = null.Underlying()
 	}
@@ -648,11 +648,8 @@ func TypeInfoLinkName(typ types.Type, kind string) string {
 	var substitutions []types.Substitution
 
 	switch typ := typ.(type) {
-	case *types.Never, *types.Primitive, *types.Array, *types.Tuple, *types.Reference, *types.Pointer, *types.Func:
+	case *types.Never, *types.Primitive, *types.Array, *types.Tuple, *types.Reference, *types.Pointer, *types.Func, *types.Enum:
 		name = typ.String()
-
-	case *types.Enum:
-		name = typ.Name
 
 	case *types.Struct:
 		name = typ.Name
@@ -686,6 +683,29 @@ func TypeInfoLinkName(typ types.Type, kind string) string {
 		}
 
 		sb.WriteRune(']')
+	}
+
+	// Interface
+	if in != nil {
+		sb.WriteRune('$')
+
+		// Interface type path
+		sb.WriteString(in.Name)
+
+		// Interface type args
+		if in.Generic != nil {
+			sb.WriteString("[")
+
+			for i, sub := range in.Substitutions {
+				if i > 0 {
+					sb.WriteRune(',')
+				}
+
+				sb.WriteString(sub.Type.String())
+			}
+
+			sb.WriteRune(']')
+		}
 	}
 
 	return sb.String()

@@ -22,9 +22,28 @@ impl TypeKind {
 	}
 }
 
-struct Implementation {
-	type_info: &TypeInfo,
-	vtable: &void,
+/// Method inside an interface implementation.
+pub struct Method {
+	/// Name of the method.
+	pub name: StringView,
+
+	/// True if the method is static, otherwise instance.
+	pub static: bool,
+
+	/// Reference to the actual method.
+	pub ref: &void,
+}
+
+/// An implementation of an interface on a particular concrete type.
+pub struct Implementation {
+	/// The interface that this implementation is implementing.
+	pub type_info: &TypeInfo,
+
+	/// Reference to the vtable of this implementation.
+	pub vtable: &void,
+
+	/// Holds all methods in this implementation.
+	pub methods: []Method,
 }
 
 /// Every possible type that a `TypeKind::Primitive` can represent.
@@ -121,7 +140,8 @@ pub struct TypeInfo {
 	/// The alignment in bytes of this type.
 	pub alignment: u32,
 
-	implementations: []Implementation,
+	/// Holds all implemented interfaces on this type.
+	pub implementations: []Implementation,
 
 	// Kind specific data
 

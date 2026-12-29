@@ -78,6 +78,12 @@ func GetBuiltins(projMap map[string]*Project) fb_core.Builtins {
 	}
 	builtins.Field = symbol.Type.(*types.Struct)
 
+	symbol, ok = proj.Module.GetSymbol(symbols.Type, "Method")
+	if !ok {
+		panic("project.GetBuiltins() - Failed to get 'core::Method' type")
+	}
+	builtins.Method = symbol.Type.(*types.Struct)
+
 	symbol, ok = proj.Module.GetSymbol(symbols.Type, "Implementation")
 	if !ok {
 		panic("project.GetBuiltins() - Failed to get 'core::Implementation' type")

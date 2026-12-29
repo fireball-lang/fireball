@@ -23,6 +23,7 @@ type Builtins struct {
 	UnionCase  *types.Struct
 	Field      *types.Struct
 
+	Method         *types.Struct
 	Implementation *types.Struct
 
 	TypeInfo *types.Struct
