@@ -23,3 +23,44 @@ func nullOptionPointer() bool {
 	var opt: ?*i32 = null;
 	return opt.is_some() && opt.unwrap() == null;
 }
+
+// Regression: a local variable of an impl-constrained generic type parameter
+// must still be zero-initialized after the impl constraints are restored.
+
+struct ZeroProbe {
+	a: i32,
+	b: i64,
+	c: [4]u64,
+}
+
+struct ZeroBox[T] {
+	value: T,
+}
+
+impl[T: Zeroable] ZeroBox[T] {
+	func make_zero() T {
+		var value: T;
+		return value;
+	}
+}
+
+func dirty_stack() {
+	var bytes: [256]u8;
+
+	for (var i = 0u; i < 256u; i++) {
+		bytes[i] = 0xAA;
+	}
+}
+
+#[test("generic impl constrained zeroable local is zero initialized")]
+func genericImplZeroableLocal() bool {
+	dirty_stack();
+
+	var value = ZeroBox:[ZeroProbe]::make_zero();
+	return value.a == 0
+		&& value.b == 0
+		&& value.c[0u] == 0u
+		&& value.c[1u] == 0u
+		&& value.c[2u] == 0u
+		&& value.c[3u] == 0u;
+}

@@ -46,7 +46,7 @@ func (c *Codegen) VisitVar(v *ast.Var) int {
 
 	// Value
 	if core.IsNil(v.Initializer) {
-		if slices.Contains(c.Ctx.TypeEnv.GetConformances(c.Sema.NodeTypes[v]), c.Ctx.Builtins.Zeroable) {
+		if slices.Contains(c.Ctx.TypeEnv.GetConformances(varTyp), c.Ctx.Builtins.Zeroable) {
 			c.Emitter.Store(&ir.ZeroInitializer{Typ: typ}, ptr)
 		}
 	} else {
