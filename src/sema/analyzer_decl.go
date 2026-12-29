@@ -368,7 +368,10 @@ func (a *analyzer) VisitImpl(i *ast.Impl) {
 			return
 		}
 
-		in := inType.(*types.Interface)
+		in, ok := inType.(*types.Interface)
+		if !ok {
+			return
+		}
 
 		inGeneric := in.Generic
 		if inGeneric == nil {
