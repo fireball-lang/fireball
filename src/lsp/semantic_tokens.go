@@ -6,6 +6,7 @@ import (
 	"fireball/ast"
 	"fireball/core"
 	"fireball/project"
+	"fireball/symbols"
 	"math"
 	"slices"
 
@@ -40,8 +41,35 @@ func (s *Server) SemanticTokensFull(_ context.Context, params *protocol.Semantic
 			hi.AddFull(entry, namespaceKind, 0)
 		}
 
+		hi.AddFull(im.Alias, namespaceKind, 0)
+
 		for _, symbol := range im.Symbols {
-			hi.AddType(symbol, file.Sema.NodeTypes[symbol])
+			if kind, ok := file.Sema.ImportSymbolKinds[symbol]; ok {
+				switch kind {
+				case symbols.TypeAlias:
+					hi.Add(symbol, typeKind, 0)
+				case symbols.Struct:
+					hi.Add(symbol, classKind, 0)
+				case symbols.Enum, symbols.Union:
+					hi.Add(symbol, enumKind, 0)
+				case symbols.Interface:
+					hi.Add(symbol, interfaceKind, 0)
+				case symbols.TypeParam:
+					hi.Add(symbol, genericKind, 0)
+				case symbols.Func:
+					hi.Add(symbol, functionKind, 0)
+				case symbols.EnumCase, symbols.UnionCase:
+					hi.Add(symbol, enumMemberKind, 0)
+				case symbols.Param:
+					hi.Add(symbol, parameterKind, 0)
+				case symbols.AssociatedConst, symbols.Const:
+					hi.Add(symbol, variableKind, readonlyKind)
+				case symbols.Var:
+					hi.Add(symbol, variableKind, 0)
+				}
+			} else {
+				hi.AddType(symbol, file.Sema.NodeTypes[symbol])
+			}
 		}
 	}
 

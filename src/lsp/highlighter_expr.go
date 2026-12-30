@@ -51,6 +51,8 @@ func (hi *highlighter) UnionCasePath(target *ast.IdentifierType) {
 			hi.Add(entry.Name, enumMemberKind, 0)
 		} else if typ, ok := hi.file.Sema.NodeTypes[entry]; ok {
 			hi.AddType(entry.Name, typ)
+		} else {
+			hi.Add(entry.Name, namespaceKind, 0)
 		}
 
 		for _, arg := range entry.TypeArgs {
@@ -141,6 +143,8 @@ func (hi *highlighter) VisitIdentifier(i *ast.Identifier) int {
 	for _, entry := range i.Path[:len(i.Path)-1] {
 		if typ, ok := hi.file.Sema.NodeTypes[entry]; ok {
 			hi.AddType(entry.Name, typ)
+		} else {
+			hi.Add(entry.Name, namespaceKind, 0)
 		}
 
 		for _, arg := range entry.TypeArgs {
@@ -149,9 +153,10 @@ func (hi *highlighter) VisitIdentifier(i *ast.Identifier) int {
 	}
 
 	// Last entry
-	if info, ok := hi.file.Sema.ExprInfos[i]; ok {
-		entry := i.Path[len(i.Path)-1].Name
+	lastEntry := i.Path[len(i.Path)-1]
+	entry := lastEntry.Name
 
+	if info, ok := hi.file.Sema.ExprInfos[i]; ok {
 		switch info.Symbol {
 		case symbols.Invalid:
 
@@ -190,10 +195,10 @@ func (hi *highlighter) VisitIdentifier(i *ast.Identifier) int {
 		case symbols.Var:
 			hi.Add(entry, variableKind, 0)
 		}
+	}
 
-		for _, arg := range i.Path[len(i.Path)-1].TypeArgs {
-			hi.VisitType(arg)
-		}
+	for _, arg := range lastEntry.TypeArgs {
+		hi.VisitType(arg)
 	}
 
 	return 0

@@ -65,8 +65,8 @@ func (hi *highlighter) VisitInterface(in *ast.Interface) {
 func (hi *highlighter) VisitImpl(im *ast.Impl) {
 	hi.VisitTypeParams(im.TypeParams)
 
-	hi.AddFull(im.Type, typeKind, 0)
-	hi.AddFull(im.Interface, interfaceKind, 0)
+	hi.VisitType(im.Type)
+	hi.VisitType(im.Interface)
 
 	for _, assocType := range im.AssociatedTypes {
 		hi.AddFull(assocType.Name, typeKind, 0)
@@ -122,7 +122,7 @@ func (hi *highlighter) VisitTypeParams(params []*ast.TypeParam) {
 		hi.AddFull(param.Name, genericKind, 0)
 
 		for _, constraint := range param.Constraints {
-			hi.AddFull(constraint, interfaceKind, 0)
+			hi.VisitType(constraint)
 		}
 	}
 }

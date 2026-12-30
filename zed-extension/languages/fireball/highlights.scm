@@ -12,22 +12,22 @@
 "interface" @keyword
 "impl" @keyword
 "type" @keyword
-"func" @keyword.function @keyword
+"func" @keyword @keyword.function
 
 "const" @keyword
 
 "var" @keyword
-"if" @keyword.control.conditional @keyword
-"else" @keyword.control.conditional @keyword
-"match" @keyword.control.conditional @keyword
-"while" @keyword.control.repeat @keyword
-"for" @keyword.control.repeat @keyword
-"in" @keyword.control.repeat @keyword
-"defer" @keyword.control @keyword
+"if" @keyword @keyword.control.conditional
+"else" @keyword @keyword.control.conditional
+"match" @keyword @keyword.control.conditional
+"while" @keyword @keyword.control.repeat
+"for" @keyword @keyword.control.repeat
+"in" @keyword @keyword.control.repeat
+"defer" @keyword @keyword.control
 
-"return" @keyword.control.return @keyword
-"break" @keyword.control @keyword
-"continue" @keyword.control @keyword
+"return" @keyword @keyword.control.return
+"break" @keyword @keyword.control
+"continue" @keyword @keyword.control
 
 "with" @keyword
 "as" @keyword
@@ -40,12 +40,12 @@
 
 ; Mod
 
-(mod path: (identifier) @namespace @type)
+(mod path: (identifier) @type @namespace)
 
 ; Import
 
-(import path: (identifier) @namespace @type)
-(import name: (identifier) @namespace @type)
+(import path: (identifier) @type @namespace)
+(import name: (identifier) @type @namespace)
 
 (import symbol: (identifier) @variable)
 ((import symbol: (identifier) @type) (#match? @type "^[A-Z]"))
@@ -53,36 +53,38 @@
 ; Declarations
 
 (type_alias name: (identifier) @type)
-(type_alias type_param: (type_param name: (identifier) @type.parameter @type))
+(type_alias type_param: (type_param name: (identifier) @type @type.parameter))
 
 (struct name: (identifier) @type)
-(struct type_param: (type_param name: (identifier) @type.parameter @type))
+(struct type_param: (type_param name: (identifier) @type @type.parameter))
 (struct field: (field name: (identifier) @property))
 
 (enum name: (identifier) @enum)
 (enum_case name: (identifier) @variant)
 
 (union name: (identifier) @enum)
-(union type_param: (type_param name: (identifier) @type.parameter @type))
+(union type_param: (type_param name: (identifier) @type @type.parameter))
 (union_case name: (identifier) @variant)
 (union_case_field name: (identifier) @property)
 
 (interface name: (identifier) @type)
-(interface type_param: (type_param name: (identifier) @type.parameter @type))
+(interface type_param: (type_param name: (identifier) @type @type.parameter))
 
-(impl type_param: (type_param name: (identifier) @type.parameter @type))
+(impl type_param: (type_param name: (identifier) @type @type.parameter))
 
 (associated_type name: (identifier) @type)
 (associated_const name: (identifier) @constant)
 
 (const name: (identifier) @constant)
 
-(global_var name: (identifier) @variable.global @variable)
+(global_var name: (identifier) @variable @variable.global)
 
 (func name: (identifier) @function)
-(func type_param: (type_param name: (identifier) @type.parameter @type))
-(func receiver: (identifier) @variable.parameter)
+(func type_param: (type_param name: (identifier) @type @type.parameter))
+(func receiver: (identifier) @keyword)
 (func param: (param name: (identifier) @variable.parameter))
+
+(type_param name: (identifier) @type @type.parameter)
 
 ; Statements
 
@@ -93,20 +95,25 @@
 ; Expressions
 
 (identifier_expr (identifier) @variable)
-(identifier_expr (identifier) @namespace @type . "::")
 
 (member_expr name: (identifier) @property)
 
 (call_expr callee: (identifier_expr (identifier) @function))
-(call_expr callee: (member_expr name: (identifier) @function.method @function))
+(call_expr callee: (member_expr name: (identifier) @function @function.method))
+
+(identifier_expr (identifier) @namespace . "::")
+
+((identifier_expr (identifier) @keyword) (#eq? @keyword "self"))
 
 (var name: (identifier) @variable)
 
 (offsetof field: (identifier) @property)
 
-(struct_initializer type: (identifier) @type)
-(struct_initializer type: (identifier) @namespace @type . "::")
+(struct_initializer (identifier) @type)
+(struct_initializer (identifier) @namespace . "::")
 (struct_initializer field: (field_initializer name: (identifier) @property))
+
+(hover_case_field name: (identifier) @property)
 
 (with_expr field: (field_initializer name: (identifier) @property))
 
@@ -143,7 +150,7 @@
 (variadic_type "..." @punctuation.special)
 
 (identifier_type (identifier) @type)
-(identifier_type (identifier) @namespace @type . "::")
+(identifier_type (identifier) @namespace . "::")
 
 ((identifier_type) @type.builtin (#eq? @type.builtin "never"))
 
@@ -171,7 +178,7 @@
 ; Literals
 
 (bool) @boolean
-((number) @number.float @number (#match? @number.float "[0-9]+\\.[0-9]+"))
+((number) @number @number.float (#match? @number.float "[0-9]+\\.[0-9]+"))
 (number) @number
 (char) @string
 (string) @string

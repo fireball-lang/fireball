@@ -113,6 +113,11 @@ func (c *common) GetImportsScope(root symbols.Scope, file *ast.File) symbols.Sco
 			scope.AddSymbol(symbol)
 
 			c.sema.NodeTypes[name] = symbol.Type
+
+			if c.sema.ImportSymbolKinds == nil {
+				c.sema.ImportSymbolKinds = make(map[*ast.Leaf]symbols.Kind)
+			}
+			c.sema.ImportSymbolKinds[name] = symbol.Kind
 		}
 	}
 

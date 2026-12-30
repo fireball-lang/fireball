@@ -67,7 +67,7 @@ func (hi *highlighter) UnionPattern(init *ast.StructInitializer) {
 	}
 
 	for _, field := range init.Fields {
-		hi.AddFull(field.Name, variableKind, 0)
+		hi.AddFull(field.Name, propertyKind, 0)
 
 		value := field.Value
 		if prefix, ok := value.(*ast.Prefix); ok && prefix.Op == ast.AddressOf {
@@ -75,7 +75,7 @@ func (hi *highlighter) UnionPattern(init *ast.StructInitializer) {
 		}
 
 		if id, ok := value.(*ast.Identifier); ok && len(id.Path) == 1 {
-			hi.Add(id.Path[0].Name, propertyKind, 0)
+			hi.Add(id.Path[0].Name, variableKind, 0)
 		} else {
 			hi.VisitExpr(field.Value)
 		}

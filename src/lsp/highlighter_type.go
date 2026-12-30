@@ -57,6 +57,14 @@ func (hi *highlighter) VisitFuncType(f *ast.FuncType) int {
 
 func (hi *highlighter) VisitIdentifierType(i *ast.IdentifierType) int {
 	if len(i.Path) > 0 {
+		for _, entry := range i.Path[:len(i.Path)-1] {
+			if typ, ok := hi.file.Sema.NodeTypes[entry]; ok {
+				hi.AddType(entry.Name, typ)
+			} else {
+				hi.Add(entry.Name, namespaceKind, 0)
+			}
+		}
+
 		last := i.Path[len(i.Path)-1].Name
 		hi.AddType(last, hi.file.Sema.NodeTypes[i])
 	}

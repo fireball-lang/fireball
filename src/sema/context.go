@@ -31,9 +31,10 @@ type FileData struct {
 
 	ExprInfos map[ast.Node]ExprInfo
 
-	NodeTypes   map[ast.Node]types.Type
-	ArmPatterns map[*ast.Arm][]Pattern
-	StmtExits   map[ast.Stmt]Exits
+	NodeTypes         map[ast.Node]types.Type
+	ImportSymbolKinds map[*ast.Leaf]symbols.Kind
+	ArmPatterns       map[*ast.Arm][]Pattern
+	StmtExits         map[ast.Stmt]Exits
 
 	Evaluations map[ast.Expr]eval.Value
 
