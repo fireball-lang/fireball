@@ -57,10 +57,10 @@ func (l *Lexer) Next() Token {
 		return l.string()
 	}
 
-	// Keywords / Identifiers
+	// Identifiers
 
 	if isAlpha(ch) {
-		return l.keywordIdentifier()
+		return l.identifier()
 	}
 
 	switch ch {
@@ -334,92 +334,12 @@ func (l *Lexer) string() Token {
 	}
 }
 
-func (l *Lexer) keywordIdentifier() Token {
+func (l *Lexer) identifier() Token {
 	for isIdentifier(l.peek(0)) {
 		l.advance()
 	}
 
-	token := l.make(Identifier)
-
-	switch token.Text {
-	case "true":
-		token.Kind = True
-	case "false":
-		token.Kind = False
-
-	case "null":
-		token.Kind = Null
-
-	case "pub":
-		token.Kind = Pub
-	case "mut":
-		token.Kind = Mut
-
-	case "mod":
-		token.Kind = Mod
-	case "import":
-		token.Kind = Import
-
-	case "struct":
-		token.Kind = Struct
-	case "enum":
-		token.Kind = Enum
-	case "union":
-		token.Kind = Union
-	case "interface":
-		token.Kind = Interface
-	case "impl":
-		token.Kind = Impl
-	case "type":
-		token.Kind = Type
-	case "func":
-		token.Kind = Func
-
-	case "const":
-		token.Kind = Const
-
-	case "var":
-		token.Kind = Var
-	case "if":
-		token.Kind = If
-	case "else":
-		token.Kind = Else
-	case "match":
-		token.Kind = Match
-	case "while":
-		token.Kind = While
-	case "for":
-		token.Kind = For
-	case "in":
-		token.Kind = In
-	case "defer":
-		token.Kind = Defer
-
-	case "return":
-		token.Kind = Return
-	case "break":
-		token.Kind = Break
-	case "continue":
-		token.Kind = Continue
-
-	case "with":
-		token.Kind = With
-	case "as":
-		token.Kind = As
-	case "or":
-		token.Kind = Or
-
-	case "sizeof":
-		token.Kind = Sizeof
-	case "alignof":
-		token.Kind = Alignof
-	case "offsetof":
-		token.Kind = Offsetof
-	case "typeof":
-		token.Kind = Typeof
-	}
-
-	return token
+	return l.make(Identifier)
 }
 
 func (l *Lexer) skipWhitespace() Token {

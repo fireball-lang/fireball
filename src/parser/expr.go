@@ -4,7 +4,6 @@ import (
 	"fireball/ast"
 	"fireball/core"
 	"fireball/lexer"
-	"slices"
 	"strconv"
 )
 
@@ -67,9 +66,6 @@ func (p *parser) parsePrefixExpr() (ast.Expr, int) {
 	case lexer.LeftParen:
 		return p.parseParenExpr()
 
-	case lexer.True, lexer.False:
-		return p.parseBool()
-
 	case lexer.BinaryInteger, lexer.HexInteger, lexer.UnsignedInteger, lexer.SignedInteger, lexer.Decimal, lexer.Decimal32bit:
 		return p.parseNumber()
 
@@ -79,26 +75,34 @@ func (p *parser) parsePrefixExpr() (ast.Expr, int) {
 	case lexer.String:
 		return p.parseString()
 
-	case lexer.Null:
-		return p.parseNull()
-
 	case lexer.Identifier:
+		switch p.current.Text {
+		case "true", "false":
+			return p.parseBool()
+		case "null":
+			return p.parseNull()
+		case "sizeof":
+			if p.next.Kind == lexer.LeftParen {
+				return p.parseSizeOf()
+			}
+		case "alignof":
+			if p.next.Kind == lexer.LeftParen {
+				return p.parseAlignOf()
+			}
+		case "offsetof":
+			if p.next.Kind == lexer.LeftParen {
+				return p.parseOffsetOf()
+			}
+		case "typeof":
+			if p.next.Kind == lexer.LeftParen {
+				return p.parseTypeOf()
+			}
+		}
+
 		return p.parseIdentifier()
 
 	case lexer.LeftBracket:
 		return p.parseArrayInitializer()
-
-	case lexer.Sizeof:
-		return p.parseSizeOf()
-
-	case lexer.Alignof:
-		return p.parseAlignOf()
-
-	case lexer.Offsetof:
-		return p.parseOffsetOf()
-
-	case lexer.Typeof:
-		return p.parseTypeOf()
 
 	default:
 		rightPower := prefixExprPower(p.current)
@@ -127,7 +131,7 @@ func (p *parser) parseParenExpr() (e ast.Expr, recoverId int) {
 	}
 
 	// Expressions
-	myRecoverId := p.pushRecoverPoint(lexer.RightParen)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightParen))
 
 	var exprs []ast.Expr
 	exprs, recoverId = parseCommaList(p, lexer.Comma, lexer.RightParen, p.parseExpr)
@@ -179,9 +183,7 @@ func (p *parser) parseBool() (b *ast.Bool, recoverId int) {
 	recoverId = -1
 
 	// 'true' | 'false'
-	if p.advance().Kind == lexer.True {
-		b.Value = true
-	}
+	b.Value = p.advance().Text == "true"
 
 	return
 }
@@ -346,14 +348,14 @@ func (p *parser) parseSizeOf() (s *ast.SizeOf, recoverId int) {
 		s.Range_.End = p.previous.Range.End
 
 		if core.IsNil(s.Type) {
-			s.Type = p.badType()
+			s.Type = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'sizeof'
-	if recoverId = p.expect(lexer.Sizeof, "expected 'sizeof'"); recoverId >= 0 {
+	if recoverId = p.expectWord("sizeof", "expected 'sizeof'"); recoverId >= 0 {
 		return
 	}
 
@@ -382,14 +384,14 @@ func (p *parser) parseAlignOf() (a *ast.AlignOf, recoverId int) {
 		a.Range_.End = p.previous.Range.End
 
 		if core.IsNil(a.Type) {
-			a.Type = p.badType()
+			a.Type = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'alignof'
-	if recoverId = p.expect(lexer.Alignof, "expected 'alignof'"); recoverId >= 0 {
+	if recoverId = p.expectWord("alignof", "expected 'alignof'"); recoverId >= 0 {
 		return
 	}
 
@@ -418,7 +420,7 @@ func (p *parser) parseOffsetOf() (o *ast.OffsetOf, recoverId int) {
 		o.Range_.End = p.previous.Range.End
 
 		if core.IsNil(o.Type) {
-			o.Type = p.badType()
+			o.Type = p.missingType()
 		}
 
 		if o.Field == nil {
@@ -429,7 +431,7 @@ func (p *parser) parseOffsetOf() (o *ast.OffsetOf, recoverId int) {
 	recoverId = -1
 
 	// 'offsetof'
-	if recoverId = p.expect(lexer.Offsetof, "expected 'offsetof'"); recoverId >= 0 {
+	if recoverId = p.expectWord("offsetof", "expected 'offsetof'"); recoverId >= 0 {
 		return
 	}
 
@@ -468,14 +470,14 @@ func (p *parser) parseTypeOf() (t *ast.TypeOf, recoverId int) {
 		t.Range_.End = p.previous.Range.End
 
 		if core.IsNil(t.Type) {
-			t.Type = p.badType()
+			t.Type = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'typeof'
-	if recoverId = p.expect(lexer.Typeof, "expected 'typeof'"); recoverId >= 0 {
+	if recoverId = p.expectWord("typeof", "expected 'typeof'"); recoverId >= 0 {
 		return
 	}
 
@@ -548,7 +550,7 @@ func (p *parser) parseNull() (n *ast.Null, recoverId int) {
 	recoverId = -1
 
 	// 'null'
-	if recoverId = p.expect(lexer.Null, "expected 'null'"); recoverId >= 0 {
+	if recoverId = p.expectWord("null", "expected 'null'"); recoverId >= 0 {
 		return
 	}
 
@@ -575,14 +577,18 @@ func (p *parser) parseIdentifier() (i *ast.Identifier, recoverId int) {
 // Infix
 
 func (p *parser) parseInfixExpr(left ast.Expr, rightPower int) (ast.Expr, int) {
+	if p.current.Kind == lexer.Identifier {
+		switch p.current.Text {
+		case "with":
+			return p.parseWith(left, rightPower)
+		case "as":
+			return p.parseCast(left, rightPower)
+		}
+	}
+
 	switch p.current.Kind {
-	case lexer.With:
-		return p.parseWith(left, rightPower)
 	case lexer.Dot:
 		return p.parseMember(left, rightPower)
-	case lexer.As:
-		return p.parseCast(left, rightPower)
-
 	default:
 		return p.parseBinary(left, rightPower)
 	}
@@ -599,7 +605,8 @@ func (p *parser) parseBinary(left ast.Expr, rightPower int) (b *ast.Binary, reco
 	recoverId = -1
 
 	// Operator
-	switch p.advance().Kind {
+	op := p.advance()
+	switch op.Kind {
 	case lexer.Plus:
 		b.Op = ast.Add
 	case lexer.Minus:
@@ -672,11 +679,12 @@ func (p *parser) parseBinary(left ast.Expr, rightPower int) (b *ast.Binary, reco
 	case lexer.AmpersandEqual:
 		b.Op = ast.BitAndAssign
 
-	case lexer.Or:
-		b.Op = ast.Or
-
 	default:
-		panic("parser.parseBinary() - Invalid operator token '" + p.previous.Text + "'")
+		if op.Kind == lexer.Identifier && op.Text == "or" {
+			b.Op = ast.Or
+		} else {
+			panic("parser.parseBinary() - Invalid operator token '" + op.Text + "'")
+		}
 	}
 
 	// Right
@@ -698,7 +706,7 @@ func (p *parser) parseWith(left ast.Expr, _ int) (w *ast.With, recoverId int) {
 	recoverId = -1
 
 	// 'with'
-	if recoverId = p.expect(lexer.With, "expected 'with' before field"); recoverId >= 0 {
+	if recoverId = p.expectWord("with", "expected 'with' before field"); recoverId >= 0 {
 		return
 	}
 
@@ -708,7 +716,7 @@ func (p *parser) parseWith(left ast.Expr, _ int) (w *ast.With, recoverId int) {
 	}
 
 	// Fields
-	myRecoverId := p.pushRecoverPoint(lexer.RightBrace)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace))
 	w.Fields, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightBrace, p.parseFieldInitializer)
 	p.popRecoverPoint()
 
@@ -762,7 +770,7 @@ func (p *parser) parseMember(left ast.Expr, _ int) (m *ast.Member, recoverId int
 		}
 
 		// TypeArgs
-		myRecoverId := p.pushRecoverPoint(lexer.RightBracket)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBracket))
 		m.TypeArgs, recoverId = parseCommaList(p, lexer.Comma, lexer.RightBracket, p.parseTypeNonVariadic)
 		p.popRecoverPoint()
 
@@ -794,7 +802,7 @@ func (p *parser) parseCast(left ast.Expr, _ int) (c *ast.Cast, recoverId int) {
 	recoverId = -1
 
 	// 'as'
-	if recoverId = p.expect(lexer.As, "expected 'as' before target type"); recoverId >= 0 {
+	if recoverId = p.expectWord("as", "expected 'as' before target type"); recoverId >= 0 {
 		return
 	}
 
@@ -881,7 +889,7 @@ func (p *parser) parseIndex(left ast.Expr) (i *ast.Index, recoverId int) {
 	}
 
 	// Indices
-	myRecoverId := p.pushRecoverPoint(lexer.RightBracket)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBracket))
 
 	var indices []ast.Expr
 	indices, recoverId = parseCommaList(p, lexer.Comma, lexer.RightBracket, p.parseExpr)
@@ -936,7 +944,7 @@ func (p *parser) parseCall(left ast.Expr) (c *ast.Call, recoverId int) {
 		}
 
 		// Arguments
-		myRecoverId := p.pushRecoverPoint(lexer.RightParen)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightParen))
 		c.Args, recoverId = parseCommaList(p, lexer.Comma, lexer.RightParen, p.parseExpr)
 		p.popRecoverPoint()
 
@@ -989,7 +997,7 @@ func (p *parser) parseStructInitializer(left ast.Expr) (s *ast.StructInitializer
 	}
 
 	// Fields
-	myRecoverId := p.pushRecoverPoint(lexer.RightBrace)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace))
 	s.Fields, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightBrace, p.parseFieldInitializer)
 	p.popRecoverPoint()
 
@@ -1060,7 +1068,7 @@ func (p *parser) parseArrayInitializer() (a *ast.ArrayInitializer, recoverId int
 	}
 
 	// Elements
-	myRecoverId := p.pushRecoverPoint(lexer.RightBrace)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace))
 	a.Elements, recoverId = parseCommaList(p, lexer.Comma, lexer.RightBrace, p.parseExpr)
 	p.popRecoverPoint()
 
@@ -1092,13 +1100,19 @@ type tokenPowers struct {
 }
 
 var tokenPowerTable = make([]tokenPowers, lexer.Last)
+var identifierTokenPowerTable = map[string]tokenPowers{}
 var tokenPowerTableCount = 0
 
-var infixAndPostfixOperators []lexer.TokenKind
+var noTokenPowers = tokenPowers{
+	prefixRightPower: -1,
+	infixLeftPower:   -1,
+	infixRightPower:  -1,
+	postfixLeftPower: -1,
+}
 
 func init() {
 	// Set every power to -1
-	for i := 0; i < len(tokenPowerTable); i++ {
+	for i := range tokenPowerTable {
 		tokenPowerTable[i] = tokenPowers{
 			prefixRightPower: -1,
 			infixLeftPower:   -1,
@@ -1124,7 +1138,7 @@ func init() {
 	// >, <=, >, >=
 	infix(false, lexer.Less, lexer.LessEqual, lexer.Greater, lexer.GreaterEqual)
 	// as, or
-	infix(false, lexer.As, lexer.Or)
+	infixWord(false, "as", "or")
 	// <<, >>, >>>
 	infix(false, lexer.LessLess, lexer.GreaterGreater, lexer.GreaterGreaterGreater)
 	// +, -
@@ -1132,7 +1146,7 @@ func init() {
 	// *, /, %
 	infix(false, lexer.Star, lexer.Slash, lexer.Percentage)
 	// with
-	infix(false, lexer.With)
+	infixWord(false, "with")
 	// -x, !x, ~x, ++x, --x, &x, *x
 	prefix(lexer.Minus, lexer.Bang, lexer.Tilde, lexer.PlusPlus, lexer.MinusMinus, lexer.Ampersand, lexer.Star)
 	// x++, x--, x?, ...
@@ -1161,7 +1175,29 @@ func infix(rightAssociative bool, kinds ...lexer.TokenKind) {
 			tokenPowerTable[kind].infixRightPower = (tokenPowerTableCount * 2) + 2
 		}
 
-		infixAndPostfixOperators = append(infixAndPostfixOperators, kind)
+	}
+
+	tokenPowerTableCount++
+}
+
+func infixWord(rightAssociative bool, words ...string) {
+	for _, word := range words {
+		powers := tokenPowers{
+			prefixRightPower: -1,
+			infixLeftPower:   -1,
+			infixRightPower:  -1,
+			postfixLeftPower: -1,
+		}
+
+		if rightAssociative {
+			powers.infixLeftPower = (tokenPowerTableCount * 2) + 2
+			powers.infixRightPower = (tokenPowerTableCount * 2) + 1
+		} else {
+			powers.infixLeftPower = (tokenPowerTableCount * 2) + 1
+			powers.infixRightPower = (tokenPowerTableCount * 2) + 2
+		}
+
+		identifierTokenPowerTable[word] = powers
 	}
 
 	tokenPowerTableCount++
@@ -1170,26 +1206,37 @@ func infix(rightAssociative bool, kinds ...lexer.TokenKind) {
 func postfix(kinds ...lexer.TokenKind) {
 	for _, kind := range kinds {
 		tokenPowerTable[kind].postfixLeftPower = (tokenPowerTableCount * 2) + 1
-
-		infixAndPostfixOperators = append(infixAndPostfixOperators, kind)
 	}
 
 	tokenPowerTableCount++
 }
 
+func tokenPowersFor(token lexer.Token) tokenPowers {
+	if token.Kind == lexer.Identifier {
+		if powers, ok := identifierTokenPowerTable[token.Text]; ok {
+			return powers
+		}
+
+		return noTokenPowers
+	}
+
+	return tokenPowerTable[token.Kind]
+}
+
 func isIndexOrPostfix(token lexer.Token) bool {
-	return slices.Contains(infixAndPostfixOperators, token.Kind)
+	powers := tokenPowersFor(token)
+	return powers.infixLeftPower != -1 || powers.postfixLeftPower != -1
 }
 
 func prefixExprPower(token lexer.Token) int {
-	return tokenPowerTable[token.Kind].prefixRightPower
+	return tokenPowersFor(token).prefixRightPower
 }
 
 func infixExprPower(token lexer.Token) (int, int) {
-	powers := tokenPowerTable[token.Kind]
+	powers := tokenPowersFor(token)
 	return powers.infixLeftPower, powers.infixRightPower
 }
 
 func postfixExprPower(token lexer.Token) int {
-	return tokenPowerTable[token.Kind].postfixLeftPower
+	return tokenPowersFor(token).postfixLeftPower
 }

@@ -22,51 +22,6 @@ const (
 	Character
 	String
 
-	// Keywords
-
-	True
-	False
-
-	Null
-
-	Pub
-	Mut
-
-	Mod
-	Import
-
-	Struct
-	Enum
-	Union
-	Interface
-	Impl
-	Type
-	Func
-
-	Const
-
-	Var
-	If
-	Else
-	Match
-	While
-	For
-	In
-	Defer
-
-	Return
-	Break
-	Continue
-
-	With
-	As
-	Or
-
-	Sizeof
-	Alignof
-	Offsetof
-	Typeof
-
 	// Misc
 
 	Identifier

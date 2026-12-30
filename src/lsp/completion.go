@@ -5,6 +5,7 @@ import (
 	"context"
 	"fireball/ast"
 	"fireball/core"
+	"fireball/lexer"
 	"fireball/project"
 	"fireball/sema"
 	"fireball/symbols"
@@ -497,11 +498,6 @@ func (c *completions) TypeContext() bool {
 // Name contexts
 
 func (c *completions) NameContext() bool {
-	// Declaration keyword before the cursor ('var |', 'func fo|o', 'mod |')
-	if c.afterDeclKeyword() {
-		return true
-	}
-
 	for n := c.node; !core.IsNil(n); n = n.Parent() {
 		// Type / expression positions are handled by their own contexts
 		if _, ok := n.(ast.Type); ok {
@@ -519,6 +515,46 @@ func (c *completions) NameContext() bool {
 				return true
 			}
 
+		case *ast.Var:
+			if c.declNameContext(n.Name, n.Range().Start) {
+				return true
+			}
+
+		case *ast.TypeAlias:
+			if c.declNameContext(n.Name_, n.Range().Start) {
+				return true
+			}
+
+		case *ast.Struct:
+			if c.declNameContext(n.Name_, n.Range().Start) {
+				return true
+			}
+
+		case *ast.Enum:
+			if c.declNameContext(n.Name_, n.Range().Start) {
+				return true
+			}
+
+		case *ast.Union:
+			if c.declNameContext(n.Name_, n.Range().Start) {
+				return true
+			}
+
+		case *ast.Interface:
+			if c.declNameContext(n.Name_, n.Range().Start) {
+				return true
+			}
+
+		case *ast.Const:
+			if c.declNameContext(n.Name_, n.Range().Start) {
+				return true
+			}
+
+		case *ast.GlobalVar:
+			if c.declNameContext(n.Name_, n.Range().Start) {
+				return true
+			}
+
 		case *ast.Field, *ast.Param, *ast.TypeParam, *ast.EnumCase,
 			*ast.UnionCase, *ast.UnionCaseField, *ast.AssociatedType,
 			*ast.Mod:
@@ -529,56 +565,117 @@ func (c *completions) NameContext() bool {
 		}
 	}
 
-	return false
+	// Parser recovery can leave an incomplete declaration without a useful
+	// declaration node (for example, 'pub |'). Fall back to lexing the source
+	// before the cursor and checking for a declaration keyword in a valid
+	// position.
+	return c.afterDeclKeyword()
+}
+
+func (c *completions) declNameContext(name *ast.Leaf, declStart core.Pos) bool {
+	if name == nil || name.Token.Text == "" {
+		return c.cursor.GreaterThan(declStart)
+	}
+
+	return name.Range().Contains(c.cursor)
 }
 
 func (c *completions) afterDeclKeyword() bool {
-	source, ok := c.file.Source.(*Source)
+	prefix, ok := c.sourceBetween(core.Pos{Line: 1, Column: 1}, c.requestCursor)
 	if !ok {
 		return false
 	}
 
-	line, col, ok := sourcePos(source, c.cursor)
-	if !ok {
-		return false
-	}
+	l := lexer.New(bytes.NewReader(prefix))
 
-	text := source.lines[line]
+	var tokens []lexer.Token
 
-	// Word being completed
-	for col > 0 && isIdentifierByte(text[col-1]) {
-		col--
-	}
-
-	// Whitespace before the word, crossing lines upward
 	for {
-		for col > 0 && isSpaceByte(text[col-1]) {
-			col--
-		}
-
-		if col > 0 || line == 0 {
+		token := l.Next()
+		if token.Kind == lexer.EOF {
 			break
 		}
+		if token.Kind == lexer.Documentation {
+			continue
+		}
 
-		line--
-		text = source.lines[line]
-		col = len(text)
+		tokens = append(tokens, token)
 	}
 
-	if col == 0 {
+	// The identifier touching the cursor is the name being completed.
+	if len(tokens) > 0 {
+		last := tokens[len(tokens)-1]
+		if last.Kind == lexer.Identifier && last.Range.End == c.requestCursor {
+			tokens = tokens[:len(tokens)-1]
+		}
+	}
+
+	if len(tokens) == 0 {
 		return false
 	}
 
-	// The identifier before the whitespace decides
-	end := col
-
-	for col > 0 && isIdentifierByte(text[col-1]) {
-		col--
+	keyword := tokens[len(tokens)-1]
+	if keyword.Kind != lexer.Identifier || !isDeclKeyword(keyword.Text) || !c.declKeywordAllowed(keyword.Text) {
+		return false
 	}
 
-	switch string(text[col:end]) {
-	case "var", "const", "global", "func", "struct", "enum", "union", "interface", "impl", "type", "mod", "pub":
+	if len(tokens) >= 2 && !isDeclBoundary(tokens[len(tokens)-2]) {
+		return false
+	}
+
+	return true
+}
+
+func isDeclKeyword(word string) bool {
+	switch word {
+	case "mod", "pub", "type", "struct", "enum", "union", "interface", "impl", "const", "var", "func":
 		return true
+	default:
+		return false
+	}
+}
+
+func isDeclBoundary(token lexer.Token) bool {
+	switch token.Kind {
+	case lexer.Semicolon, lexer.LeftBrace, lexer.RightBrace, lexer.RightBracket:
+		return true
+	case lexer.Identifier:
+		return token.Text == "pub"
+	default:
+		return false
+	}
+}
+
+func (c *completions) declKeywordAllowed(word string) bool {
+	for n := c.node; !core.IsNil(n); n = n.Parent() {
+		switch n.(type) {
+		case *ast.Block, *ast.Func:
+			return word == "var"
+
+		case *ast.Impl:
+			switch word {
+			case "pub", "func", "const", "type":
+				return true
+			}
+			return false
+
+		case *ast.Interface:
+			switch word {
+			case "func", "const", "type":
+				return true
+			}
+			return false
+
+		case *ast.Struct, *ast.Union, *ast.Enum:
+			return false
+
+		case *ast.File:
+			switch word {
+			case "mod", "pub", "type", "struct", "enum", "union", "interface", "impl", "const", "var", "func":
+				return true
+			}
+			return false
+		}
 	}
 
 	return false
@@ -2425,10 +2522,6 @@ func (c *completions) wordRange() (protocol.Range, bool) {
 
 func isIdentifierByte(b byte) bool {
 	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-}
-
-func isSpaceByte(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
 func validLeaves(leaves []*ast.Leaf) []*ast.Leaf {

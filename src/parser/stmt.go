@@ -17,33 +17,35 @@ func (p *parser) parseStmt() (stmt ast.Stmt, recoverId int) {
 		}
 	}()
 
-	switch p.current.Kind {
-	case lexer.LeftBrace:
+	if p.current.Kind == lexer.LeftBrace {
 		return p.parseBlock()
-
-	case lexer.Var:
-		return p.parseVar()
-	case lexer.If:
-		return p.parseIf()
-	case lexer.Match:
-		return p.parseMatch()
-	case lexer.While:
-		return p.parseWhile()
-	case lexer.For:
-		return p.parseFor()
-	case lexer.Defer:
-		return p.parseDefer()
-
-	case lexer.Return:
-		return p.parseReturn()
-	case lexer.Break:
-		return p.parseBreak()
-	case lexer.Continue:
-		return p.parseContinue()
-
-	default:
-		return p.parseExpression()
 	}
+
+	if p.current.Kind == lexer.Identifier {
+		switch p.current.Text {
+		case "var":
+			return p.parseVar()
+		case "if":
+			return p.parseIf()
+		case "match":
+			return p.parseMatch()
+		case "while":
+			return p.parseWhile()
+		case "for":
+			return p.parseFor()
+		case "defer":
+			return p.parseDefer()
+
+		case "return":
+			return p.parseReturn()
+		case "break":
+			return p.parseBreak()
+		case "continue":
+			return p.parseContinue()
+		}
+	}
+
+	return p.parseExpression()
 }
 
 func (p *parser) parseBlock() (b *ast.Block, recoverId int) {
@@ -62,7 +64,19 @@ func (p *parser) parseBlock() (b *ast.Block, recoverId int) {
 
 	// Statements
 	for p.current.Kind != lexer.RightBrace && p.current.Kind != lexer.EOF {
-		myRecoverId := p.pushRecoverPoint(lexer.RightBrace, lexer.Semicolon, lexer.Var, lexer.If, lexer.While, lexer.For, lexer.Defer, lexer.Return, lexer.Break, lexer.Continue)
+		myRecoverId := p.pushRecoverPoint(
+			kindToken(lexer.RightBrace),
+			kindToken(lexer.Semicolon),
+			wordToken("var"),
+			wordToken("if"),
+			wordToken("match"),
+			wordToken("while"),
+			wordToken("for"),
+			wordToken("defer"),
+			wordToken("return"),
+			wordToken("break"),
+			wordToken("continue"),
+		)
 
 		var stmt ast.Stmt
 		stmt, recoverId = p.parseStmt()
@@ -139,7 +153,7 @@ func (p *parser) parseVarPrefix() (v *ast.Var, recoverId int) {
 	recoverId = -1
 
 	// 'var'
-	if recoverId = p.expect(lexer.Var, "expected 'var' before variable name"); recoverId >= 0 {
+	if recoverId = p.expectWord("var", "expected 'var' before variable name"); recoverId >= 0 {
 		return
 	}
 
@@ -149,7 +163,7 @@ func (p *parser) parseVarPrefix() (v *ast.Var, recoverId int) {
 	}
 
 	// (':' Type)?
-	myRecoverId := p.pushRecoverPoint(lexer.Equal, lexer.In)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.Equal), wordToken("in"))
 
 	if p.current.Kind == lexer.Colon {
 		p.advance()
@@ -187,7 +201,7 @@ func (p *parser) parseIf() (i *ast.If, recoverId int) {
 	recoverId = -1
 
 	// 'if'
-	if recoverId = p.expect(lexer.If, "expected 'if' before condition"); recoverId >= 0 {
+	if recoverId = p.expectWord("if", "expected 'if' before condition"); recoverId >= 0 {
 		return
 	}
 
@@ -202,7 +216,7 @@ func (p *parser) parseIf() (i *ast.If, recoverId int) {
 	}
 
 	// 'else' Branch false
-	if p.current.Kind == lexer.Else {
+	if p.atWord("else") {
 		p.advance()
 
 		if i.BranchFalse, recoverId = p.parseStmt(); recoverId >= 0 {
@@ -227,7 +241,7 @@ func (p *parser) parseMatch() (m *ast.Match, recoverId int) {
 	recoverId = -1
 
 	// 'match'
-	if recoverId = p.expect(lexer.Match, "expected 'match' before value"); recoverId >= 0 {
+	if recoverId = p.expectWord("match", "expected 'match' before value"); recoverId >= 0 {
 		return
 	}
 
@@ -245,7 +259,7 @@ func (p *parser) parseMatch() (m *ast.Match, recoverId int) {
 
 		// Arms
 		for p.current.Kind != lexer.RightBrace && p.current.Kind != lexer.EOF {
-			myRecoverId := p.pushRecoverPoint(lexer.Identifier, lexer.Comma)
+			myRecoverId := p.pushRecoverPoint(kindToken(lexer.Identifier), kindToken(lexer.Comma))
 
 			var arm *ast.Arm
 			arm, recoverId = p.parseArm()
@@ -285,7 +299,7 @@ func (p *parser) parseArm() (a *ast.Arm, recoverId int) {
 	recoverId = -1
 
 	// Patterns
-	myRecoverId := p.pushRecoverPoint(lexer.RightBrace)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace))
 	a.Patterns, recoverId = parseCommaList(p, lexer.Identifier, lexer.EqualGreater, p.parseExpr)
 	p.popRecoverPoint()
 
@@ -327,7 +341,7 @@ func (p *parser) parseWhile() (w *ast.While, recoverId int) {
 	recoverId = -1
 
 	// 'while'
-	if recoverId = p.expect(lexer.While, "expected 'while' before condition"); recoverId >= 0 {
+	if recoverId = p.expectWord("while", "expected 'while' before condition"); recoverId >= 0 {
 		return
 	}
 
@@ -350,7 +364,7 @@ func (p *parser) parseFor() (stmt ast.Stmt, recoverId int) {
 	recoverId = -1
 
 	// 'for'
-	if recoverId = p.expect(lexer.For, "expected 'for' before clauses"); recoverId >= 0 {
+	if recoverId = p.expectWord("for", "expected 'for' before clauses"); recoverId >= 0 {
 		return
 	}
 
@@ -446,7 +460,7 @@ type forClauses struct {
 func (p *parser) parseForClauses() (c forClauses, recoverId int) {
 	recoverId = -1
 
-	if p.current.Kind == lexer.Var {
+	if p.atWord("var") {
 		// 'var'
 		var v *ast.Var
 		v, recoverId = p.parseVarPrefix()
@@ -457,7 +471,7 @@ func (p *parser) parseForClauses() (c forClauses, recoverId int) {
 		}
 
 		// 'in'?
-		if p.current.Kind == lexer.In {
+		if p.atWord("in") {
 			c.binding = v
 			v.Range_.End = p.previous.Range.End
 			defer func() {
@@ -467,7 +481,7 @@ func (p *parser) parseForClauses() (c forClauses, recoverId int) {
 			}()
 
 			// 'in'
-			if recoverId = p.expect(lexer.In, "expected 'in'"); recoverId >= 0 {
+			if recoverId = p.expectWord("in", "expected 'in'"); recoverId >= 0 {
 				return
 			}
 
@@ -545,7 +559,7 @@ func (p *parser) parseDefer() (d *ast.Defer, recoverId int) {
 	recoverId = -1
 
 	// 'defer'
-	if recoverId = p.expect(lexer.Defer, "expected 'defer'"); recoverId >= 0 {
+	if recoverId = p.expectWord("defer", "expected 'defer'"); recoverId >= 0 {
 		return
 	}
 
@@ -577,7 +591,7 @@ func (p *parser) parseReturn() (r *ast.Return, recoverId int) {
 	recoverId = -1
 
 	// 'return'
-	if recoverId = p.expect(lexer.Return, "expected 'return'"); recoverId >= 0 {
+	if recoverId = p.expectWord("return", "expected 'return'"); recoverId >= 0 {
 		return
 	}
 
@@ -601,7 +615,7 @@ func (p *parser) parseBreak() (b *ast.Break, recoverId int) {
 	recoverId = -1
 
 	// 'break'
-	if recoverId = p.expect(lexer.Break, "expected 'break'"); recoverId >= 0 {
+	if recoverId = p.expectWord("break", "expected 'break'"); recoverId >= 0 {
 		return
 	}
 
@@ -618,7 +632,7 @@ func (p *parser) parseContinue() (c *ast.Continue, recoverId int) {
 	recoverId = -1
 
 	// 'continue'
-	if recoverId = p.expect(lexer.Continue, "expected 'continue'"); recoverId >= 0 {
+	if recoverId = p.expectWord("continue", "expected 'continue'"); recoverId >= 0 {
 		return
 	}
 

@@ -9,7 +9,7 @@ import (
 
 func (p *parser) canStartType() bool {
 	switch p.current.Kind {
-	case lexer.Mut, lexer.Identifier, lexer.LeftBracket, lexer.LeftParen, lexer.Ampersand, lexer.Star, lexer.Func, lexer.QuestionMark, lexer.DotDotDot:
+	case lexer.Identifier, lexer.LeftBracket, lexer.LeftParen, lexer.Ampersand, lexer.Star, lexer.QuestionMark, lexer.DotDotDot:
 		return true
 	default:
 		return false
@@ -17,23 +17,29 @@ func (p *parser) canStartType() bool {
 }
 
 func (p *parser) parseType(allowsVariadic bool) (ast.Type, int) {
+	if p.current.Kind == lexer.Identifier {
+		if p.current.Text == "func" && p.next.Kind == lexer.LeftParen {
+			return p.parseFuncType()
+		}
+
+		if p.current.Text == "mut" {
+			switch p.next.Kind {
+			case lexer.Ampersand:
+				return p.parseReferenceType()
+			case lexer.AmpersandAmpersand:
+				return p.parse2ReferenceTypes()
+			case lexer.Star:
+				return p.parsePointerType()
+			case lexer.LeftBracket:
+				return p.parseSliceType()
+			default:
+			}
+		}
+
+		return p.parseIdentifierType()
+	}
+
 	switch p.current.Kind {
-	case lexer.Mut:
-		if p.next.Kind == lexer.Ampersand {
-			return p.parseReferenceType()
-		}
-		if p.next.Kind == lexer.AmpersandAmpersand {
-			return p.parse2ReferenceTypes()
-		}
-		if p.next.Kind == lexer.Star {
-			return p.parsePointerType()
-		}
-		if p.next.Kind == lexer.LeftBracket {
-			return p.parseSliceType()
-		}
-		return p.parseIdentifierType()
-	case lexer.Identifier:
-		return p.parseIdentifierType()
 	case lexer.LeftBracket:
 		if p.next.Kind == lexer.RightBracket {
 			return p.parseSliceType()
@@ -47,8 +53,6 @@ func (p *parser) parseType(allowsVariadic bool) (ast.Type, int) {
 		return p.parse2ReferenceTypes()
 	case lexer.Star:
 		return p.parsePointerType()
-	case lexer.Func:
-		return p.parseFuncType()
 	case lexer.QuestionMark:
 		return p.parseOptionType()
 	case lexer.DotDotDot:
@@ -75,7 +79,7 @@ func (p *parser) parseIdentifierType() (ast.Type, int) {
 	mutable := false
 	var mutableRange core.Range
 
-	if p.current.Kind == lexer.Mut {
+	if p.atWord("mut") && p.next.Kind == lexer.Identifier {
 		mutableRange = p.advance().Range
 		mutable = true
 	}
@@ -192,7 +196,7 @@ func (p *parser) parseArrayType() (a *ast.ArrayType, recoverId int) {
 		a.Range_.End = p.previous.Range.End
 
 		if core.IsNil(a.Type) {
-			a.Type = p.badType()
+			a.Type = p.missingType()
 		}
 	}()
 
@@ -237,7 +241,7 @@ func (p *parser) parseTupleType() (t *ast.TupleType, recoverId int) {
 	}
 
 	// Types
-	myRecoverId := p.pushRecoverPoint(lexer.RightParen)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightParen))
 	t.Types, recoverId = parseCommaList(p, lexer.Comma, lexer.RightParen, p.parseTypeNonVariadic)
 	p.popRecoverPoint()
 
@@ -267,7 +271,7 @@ func (p *parser) parseReferenceType() (t *ast.ReferenceType, recoverId int) {
 	recoverId = -1
 
 	// 'mut'
-	if p.current.Kind == lexer.Mut {
+	if p.atWord("mut") {
 		p.advance()
 		t.Mutable = true
 	}
@@ -295,7 +299,7 @@ func (p *parser) parse2ReferenceTypes() (t *ast.ReferenceType, recoverId int) {
 	recoverId = -1
 
 	// 'mut'
-	if p.current.Kind == lexer.Mut {
+	if p.atWord("mut") {
 		p.advance()
 		t.Mutable = true
 	}
@@ -332,7 +336,7 @@ func (p *parser) parsePointerType() (t *ast.PointerType, recoverId int) {
 	recoverId = -1
 
 	// 'mut'
-	if p.current.Kind == lexer.Mut {
+	if p.atWord("mut") {
 		p.advance()
 		t.Mutable = true
 	}
@@ -361,7 +365,7 @@ func (p *parser) parseFuncType() (f *ast.FuncType, recoverId int) {
 
 	// 'func'
 	funcRange := p.current.Range
-	if recoverId = p.expect(lexer.Func, "expected 'func'"); recoverId >= 0 {
+	if recoverId = p.expectWord("func", "expected 'func'"); recoverId >= 0 {
 		return
 	}
 
@@ -384,7 +388,7 @@ func (p *parser) parseOptionType() (o *ast.OptionType, recoverId int) {
 		o.Range_.End = p.previous.Range.End
 
 		if core.IsNil(o.Type) {
-			o.Type = p.badType()
+			o.Type = p.missingType()
 		}
 	}()
 
@@ -410,14 +414,14 @@ func (p *parser) parseSliceType() (s *ast.SliceType, recoverId int) {
 		s.Range_.End = p.previous.Range.End
 
 		if core.IsNil(s.Type) {
-			s.Type = p.badType()
+			s.Type = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'mut'
-	if p.current.Kind == lexer.Mut {
+	if p.atWord("mut") {
 		p.advance()
 		s.Mutable = true
 	}
@@ -447,7 +451,7 @@ func (p *parser) parseVariadicType() (v *ast.VariadicType, recoverId int) {
 		v.Range_.End = p.previous.Range.End
 
 		if core.IsNil(v.Type) {
-			v.Type = p.badType()
+			v.Type = p.missingType()
 		}
 	}()
 

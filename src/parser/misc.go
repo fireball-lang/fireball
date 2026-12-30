@@ -94,7 +94,7 @@ func (p *parser) parseIdentifierEntry(typeArgsRequireTurbofish bool) (i *ast.Ide
 		}
 
 		// TypeArgs
-		myRecoverId := p.pushRecoverPoint(lexer.RightBracket)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBracket))
 		i.TypeArgs, recoverId = parseCommaList(p, lexer.Comma, lexer.RightBracket, p.parseTypeNonVariadic)
 		p.popRecoverPoint()
 
@@ -166,15 +166,11 @@ func (p *parser) badDecl() *ast.BadDecl {
 }
 
 func (p *parser) badStmt() *ast.BadStmt {
-	b := &ast.BadStmt{}
-	b.Range_ = p.previous.Range
-	return b
+	return &ast.BadStmt{}
 }
 
 func (p *parser) badExpr() *ast.BadExpr {
-	b := &ast.BadExpr{}
-	b.Range_ = p.previous.Range
-	return b
+	return &ast.BadExpr{}
 }
 
 func (p *parser) badType() *ast.BadType {
@@ -183,17 +179,19 @@ func (p *parser) badType() *ast.BadType {
 	return b
 }
 
+func (p *parser) missingType() *ast.BadType {
+	return &ast.BadType{}
+}
+
 func (p *parser) badLeaf() *ast.Leaf {
-	l := &ast.Leaf{}
-	l.Token = p.previous
-	return l
+	return &ast.Leaf{}
 }
 
 func parseCommaList[T any](p *parser, itemStartToken, endToken lexer.TokenKind, parseItem func() (T, int)) (items []T, recoverId int) {
 	recoverId = -1
 
 	for p.current.Kind != endToken && p.current.Kind != lexer.EOF {
-		myRecoverId := p.pushRecoverPoint(itemStartToken, lexer.Comma)
+		myRecoverId := p.pushRecoverPoint(kindToken(itemStartToken), kindToken(lexer.Comma))
 
 		var item T
 		item, recoverId = parseItem()
@@ -228,7 +226,7 @@ func parseParenWrapped[T any](p *parser, parseItem func() (T, int)) (item T, rec
 	}
 
 	// Item
-	myRecoverId := p.pushRecoverPoint(lexer.RightParen)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightParen))
 
 	if item, recoverId = parseItem(); recoverId >= 0 {
 		if recoverId == myRecoverId {

@@ -5,6 +5,7 @@ import (
 	"fireball/core"
 	"fireball/lexer"
 	"io"
+	"slices"
 )
 
 type parser struct {
@@ -17,8 +18,25 @@ type parser struct {
 	current  lexer.Token
 	next     lexer.Token
 
-	recoverTokenKinds []lexer.TokenKind
-	recoverFrames     []int
+	recoverTokens []recoverToken
+	recoverFrames []int
+}
+
+type recoverToken struct {
+	kind lexer.TokenKind
+	word string
+}
+
+func kindToken(kind lexer.TokenKind) recoverToken {
+	return recoverToken{kind: kind}
+}
+
+func wordToken(word string) recoverToken {
+	return recoverToken{kind: lexer.Identifier, word: word}
+}
+
+func (r recoverToken) matches(token lexer.Token) bool {
+	return token.Kind == r.kind && (r.word == "" || token.Text == r.word)
 }
 
 func Parse(reader io.Reader, path string) (*ast.File, []core.Diagnostic) {
@@ -65,6 +83,19 @@ func (p *parser) expect(kind lexer.TokenKind, msg string) int {
 	return -1
 }
 
+func (p *parser) atWord(word string) bool {
+	return p.current.Kind == lexer.Identifier && p.current.Text == word
+}
+
+func (p *parser) expectWord(word string, msg string) int {
+	if !p.atWord(word) {
+		return p.error(msg)
+	}
+
+	p.advance()
+	return -1
+}
+
 func (p *parser) advance() lexer.Token {
 	p.previous = p.current
 	p.current = p.next
@@ -73,11 +104,11 @@ func (p *parser) advance() lexer.Token {
 	return p.previous
 }
 
-func (p *parser) pushRecoverPoint(kinds ...lexer.TokenKind) int {
+func (p *parser) pushRecoverPoint(tokens ...recoverToken) int {
 	frameId := len(p.recoverFrames)
 
-	p.recoverFrames = append(p.recoverFrames, len(p.recoverTokenKinds))
-	p.recoverTokenKinds = append(p.recoverTokenKinds, kinds...)
+	p.recoverFrames = append(p.recoverFrames, len(p.recoverTokens))
+	p.recoverTokens = append(p.recoverTokens, tokens...)
 
 	return frameId
 }
@@ -86,7 +117,7 @@ func (p *parser) popRecoverPoint() {
 	lastIndex := len(p.recoverFrames) - 1
 	frameStart := p.recoverFrames[lastIndex]
 
-	p.recoverTokenKinds = p.recoverTokenKinds[:frameStart]
+	p.recoverTokens = p.recoverTokens[:frameStart]
 	p.recoverFrames = p.recoverFrames[:lastIndex]
 }
 
@@ -111,16 +142,15 @@ func (p *parser) reportError(range_ core.Range, msg string) {
 
 func (p *parser) synchronize() int {
 	for p.current.Kind != lexer.EOF {
-		for i := len(p.recoverFrames) - 1; i >= 0; i-- {
-			start := p.recoverFrames[i]
-			end := len(p.recoverTokenKinds)
+		for i, start := range slices.Backward(p.recoverFrames) {
+			end := len(p.recoverTokens)
 
 			if i < len(p.recoverFrames)-1 {
 				end = p.recoverFrames[i+1]
 			}
 
 			for j := start; j < end; j++ {
-				if p.current.Kind == p.recoverTokenKinds[j] {
+				if p.recoverTokens[j].matches(p.current) {
 					return i
 				}
 			}

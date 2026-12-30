@@ -181,7 +181,7 @@ func (p *parser) parseAllCfg() (a *ast.AllCfg, recoverId int) {
 	}
 
 	// Predicates
-	myRecoverId := p.pushRecoverPoint(lexer.RightParen)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightParen))
 	a.Predicates, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightParen, p.parseCfgPredicate)
 	p.popRecoverPoint()
 
@@ -221,7 +221,7 @@ func (p *parser) parseAnyCfg() (a *ast.AnyCfg, recoverId int) {
 	}
 
 	// Predicates
-	myRecoverId := p.pushRecoverPoint(lexer.RightParen)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightParen))
 	a.Predicates, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightParen, p.parseCfgPredicate)
 	p.popRecoverPoint()
 

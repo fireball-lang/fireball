@@ -38,7 +38,7 @@ func (p *parser) parseAttributeGroup() (attributes []ast.Attribute, recoverId in
 	}
 
 	// Attributes
-	myRecoverId := p.pushRecoverPoint(lexer.RightBracket)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBracket))
 	attributes, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightBracket, p.parseAttribute)
 	p.popRecoverPoint()
 

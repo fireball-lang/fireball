@@ -145,6 +145,8 @@
 (identifier_type (identifier) @type)
 (identifier_type (identifier) @namespace @type . "::")
 
+((identifier_type) @type.builtin (#eq? @type.builtin "never"))
+
 ; Attributes
 
 (attribute_group "#" @punctuation.special)

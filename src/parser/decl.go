@@ -14,40 +14,41 @@ func (p *parser) parseDecl(documentation []*ast.Leaf, attributes []ast.Attribute
 
 	start := p.current
 
-	if p.current.Kind == lexer.Pub {
+	if p.atWord("pub") {
 		publicToken = p.advance()
 		public = true
 	}
 
-	switch p.current.Kind {
-	case lexer.Type:
-		return p.parseTypeAlias(documentation, attributes, public, start)
-	case lexer.Struct:
-		return p.parseStruct(documentation, attributes, public, start)
-	case lexer.Enum:
-		return p.parseEnum(documentation, attributes, public, start)
-	case lexer.Union:
-		return p.parseUnion(documentation, attributes, public, start)
-	case lexer.Interface:
-		return p.parseInterface(documentation, attributes, public, start)
-	case lexer.Impl:
-		if public {
-			p.reportError(publicToken.Range, "implementation blocks cannot be marked as public")
+	if p.current.Kind == lexer.Identifier {
+		switch p.current.Text {
+		case "type":
+			return p.parseTypeAlias(documentation, attributes, public, start)
+		case "struct":
+			return p.parseStruct(documentation, attributes, public, start)
+		case "enum":
+			return p.parseEnum(documentation, attributes, public, start)
+		case "union":
+			return p.parseUnion(documentation, attributes, public, start)
+		case "interface":
+			return p.parseInterface(documentation, attributes, public, start)
+		case "impl":
+			if public {
+				p.reportError(publicToken.Range, "implementation blocks cannot be marked as public")
+			}
+			return p.parseImpl(documentation, attributes)
+
+		case "const":
+			return p.parseConst(documentation, attributes, public, start)
+		case "var":
+			return p.parseGlobalVar(documentation, attributes, public, start)
+		case "func":
+			return p.parseFunc(documentation, attributes, public, false, start)
 		}
-		return p.parseImpl(documentation, attributes)
-
-	case lexer.Const:
-		return p.parseConst(documentation, attributes, public, start)
-	case lexer.Var:
-		return p.parseGlobalVar(documentation, attributes, public, start)
-	case lexer.Func:
-		return p.parseFunc(documentation, attributes, public, false, start)
-
-	default:
-		b := &ast.BadDecl{}
-		b.Range_ = p.current.Range
-		return b, p.error("expected declaration")
 	}
+
+	b := &ast.BadDecl{}
+	b.Range_ = p.current.Range
+	return b, p.error("expected declaration")
 }
 
 func (p *parser) parseTypeAlias(documentation []*ast.Leaf, attributes []ast.Attribute, public bool, start lexer.Token) (t *ast.TypeAlias, recoverId int) {
@@ -63,14 +64,14 @@ func (p *parser) parseTypeAlias(documentation []*ast.Leaf, attributes []ast.Attr
 			t.Name_ = p.badLeaf()
 		}
 		if core.IsNil(t.Type) {
-			t.Type = p.badType()
+			t.Type = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'type'
-	if recoverId = p.expect(lexer.Type, "expected 'type'"); recoverId >= 0 {
+	if recoverId = p.expectWord("type", "expected 'type'"); recoverId >= 0 {
 		return
 	}
 
@@ -121,7 +122,7 @@ func (p *parser) parseStruct(documentation []*ast.Leaf, attributes []ast.Attribu
 	recoverId = -1
 
 	// 'struct'
-	if recoverId = p.expect(lexer.Struct, "expected 'struct'"); recoverId >= 0 {
+	if recoverId = p.expectWord("struct", "expected 'struct'"); recoverId >= 0 {
 		return
 	}
 
@@ -145,7 +146,7 @@ func (p *parser) parseStruct(documentation []*ast.Leaf, attributes []ast.Attribu
 		}
 
 		// Fields
-		myRecoverId := p.pushRecoverPoint(lexer.RightBrace)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace))
 		s.Fields, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightBrace, p.parseField)
 		p.popRecoverPoint()
 
@@ -172,7 +173,7 @@ func (p *parser) parseField() (f *ast.Field, recoverId int) {
 		f.Range_.End = p.previous.Range.End
 
 		if core.IsNil(f.Type) {
-			f.Type = p.badType()
+			f.Type = p.missingType()
 		}
 	}()
 
@@ -191,7 +192,7 @@ func (p *parser) parseField() (f *ast.Field, recoverId int) {
 	f.Range_.Start = p.current.Range.Start
 
 	// 'pub'
-	if p.current.Kind == lexer.Pub {
+	if p.atWord("pub") && p.next.Kind != lexer.Colon {
 		f.Public = true
 		p.advance()
 	}
@@ -231,7 +232,7 @@ func (p *parser) parseEnum(documentation []*ast.Leaf, attributes []ast.Attribute
 	recoverId = -1
 
 	// 'enum'
-	if recoverId = p.expect(lexer.Enum, "expected 'enum'"); recoverId >= 0 {
+	if recoverId = p.expectWord("enum", "expected 'enum'"); recoverId >= 0 {
 		return
 	}
 
@@ -257,7 +258,7 @@ func (p *parser) parseEnum(documentation []*ast.Leaf, attributes []ast.Attribute
 	}
 
 	// Cases
-	myRecoverId := p.pushRecoverPoint(lexer.RightBrace)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace))
 	e.Cases, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightBrace, p.parseEnumCase)
 	p.popRecoverPoint()
 
@@ -333,7 +334,7 @@ func (p *parser) parseUnion(documentation []*ast.Leaf, attributes []ast.Attribut
 	recoverId = -1
 
 	// 'union'
-	if recoverId = p.expect(lexer.Union, "expected 'union'"); recoverId >= 0 {
+	if recoverId = p.expectWord("union", "expected 'union'"); recoverId >= 0 {
 		return
 	}
 
@@ -358,7 +359,7 @@ func (p *parser) parseUnion(documentation []*ast.Leaf, attributes []ast.Attribut
 
 		// Cases
 		for p.current.Kind != lexer.RightBrace && p.current.Kind != lexer.EOF {
-			myRecoverId := p.pushRecoverPoint(lexer.RightBrace, lexer.Documentation, lexer.Identifier)
+			myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace), kindToken(lexer.Documentation), kindToken(lexer.Identifier))
 
 			var case_ *ast.UnionCase
 			case_, recoverId = p.parseUnionCase()
@@ -415,7 +416,7 @@ func (p *parser) parseUnionCase() (u *ast.UnionCase, recoverId int) {
 		}
 
 		// Field
-		myRecoverId := p.pushRecoverPoint(lexer.RightBrace)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace))
 		u.Fields, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightBrace, p.parseUnionCaseField)
 		p.popRecoverPoint()
 
@@ -451,7 +452,7 @@ func (p *parser) parseUnionCaseField() (u *ast.UnionCaseField, recoverId int) {
 			u.Name = p.badLeaf()
 		}
 		if core.IsNil(u.Type) {
-			u.Type = p.badType()
+			u.Type = p.missingType()
 		}
 	}()
 
@@ -497,7 +498,7 @@ func (p *parser) parseInterface(documentation []*ast.Leaf, attributes []ast.Attr
 	recoverId = -1
 
 	// 'interface'
-	if recoverId = p.expect(lexer.Interface, "expected 'interface'"); recoverId >= 0 {
+	if recoverId = p.expectWord("interface", "expected 'interface'"); recoverId >= 0 {
 		return
 	}
 
@@ -520,7 +521,7 @@ func (p *parser) parseInterface(documentation []*ast.Leaf, attributes []ast.Attr
 
 	// Methods
 	for p.current.Kind != lexer.RightBrace && p.current.Kind != lexer.EOF {
-		myRecoverId := p.pushRecoverPoint(lexer.RightBrace, lexer.Documentation, lexer.Hashtag, lexer.Type, lexer.Func)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace), kindToken(lexer.Documentation), kindToken(lexer.Hashtag), wordToken("type"), wordToken("func"))
 
 		var documentation []*ast.Leaf
 		var attributes []ast.Attribute
@@ -533,19 +534,19 @@ func (p *parser) parseInterface(documentation []*ast.Leaf, attributes []ast.Attr
 			attributes, _ = p.parseAttributes()
 		}
 
-		if p.current.Kind == lexer.Type {
+		if p.atWord("type") {
 			// Associate type
 			var a *ast.AssociatedType
 			a, recoverId = p.parseAssociatedType(documentation, attributes, false)
 
 			i.AssociatedTypes = append(i.AssociatedTypes, a)
-		} else if p.current.Kind == lexer.Const {
+		} else if p.atWord("const") {
 			// Associated constant
 			var a *ast.AssociatedConst
 			a, recoverId = p.parseAssociatedConst(documentation, attributes, false)
 
 			i.AssociatedConsts = append(i.AssociatedConsts, a)
-		} else if p.current.Kind == lexer.Func {
+		} else if p.atWord("func") {
 			// Method
 			var f *ast.Func
 			f, recoverId = p.parseFunc(documentation, attributes, true, true, p.current)
@@ -583,14 +584,14 @@ func (p *parser) parseImpl(documentation []*ast.Leaf, attributes []ast.Attribute
 		i.Range_.End = p.previous.Range.End
 
 		if core.IsNil(i.Type) {
-			i.Type = p.badType()
+			i.Type = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'impl'
-	if recoverId = p.expect(lexer.Impl, "expected 'impl'"); recoverId >= 0 {
+	if recoverId = p.expectWord("impl", "expected 'impl'"); recoverId >= 0 {
 		return
 	}
 
@@ -622,7 +623,7 @@ func (p *parser) parseImpl(documentation []*ast.Leaf, attributes []ast.Attribute
 
 	// Methods
 	for p.current.Kind != lexer.RightBrace && p.current.Kind != lexer.EOF {
-		myRecoverId := p.pushRecoverPoint(lexer.RightBrace, lexer.Documentation, lexer.Hashtag, lexer.Type, lexer.Pub, lexer.Func)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace), kindToken(lexer.Documentation), kindToken(lexer.Hashtag), wordToken("type"), wordToken("pub"), wordToken("func"))
 
 		var documentation []*ast.Leaf
 		var attributes []ast.Attribute
@@ -635,24 +636,24 @@ func (p *parser) parseImpl(documentation []*ast.Leaf, attributes []ast.Attribute
 			attributes, _ = p.parseAttributes()
 		}
 
-		if p.current.Kind == lexer.Type {
+		if p.atWord("type") {
 			// Associated type
 			var a *ast.AssociatedType
 			a, recoverId = p.parseAssociatedType(documentation, attributes, true)
 
 			i.AssociatedTypes = append(i.AssociatedTypes, a)
-		} else if p.current.Kind == lexer.Const {
+		} else if p.atWord("const") {
 			// Associated constant
 			var a *ast.AssociatedConst
 			a, recoverId = p.parseAssociatedConst(documentation, attributes, true)
 
 			i.AssociatedConsts = append(i.AssociatedConsts, a)
-		} else if p.current.Kind == lexer.Pub || p.current.Kind == lexer.Func {
+		} else if p.atWord("pub") || p.atWord("func") {
 			// Method
 			public := false
 			start := p.current
 
-			if p.current.Kind == lexer.Pub {
+			if p.atWord("pub") {
 				p.advance()
 				public = true
 			}
@@ -694,14 +695,14 @@ func (p *parser) parseAssociatedType(documentation []*ast.Leaf, attributes []ast
 		a.Range_.End = p.previous.Range.End
 
 		if core.IsNil(a.Type) {
-			a.Type = p.badType()
+			a.Type = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'type'
-	if recoverId = p.expect(lexer.Type, "expected 'type'"); recoverId >= 0 {
+	if recoverId = p.expectWord("type", "expected 'type'"); recoverId >= 0 {
 		return
 	}
 
@@ -741,7 +742,7 @@ func (p *parser) parseAssociatedConst(documentation []*ast.Leaf, attributes []as
 		a.Range_.End = p.previous.Range.End
 
 		if core.IsNil(a.Type) {
-			a.Type = p.badType()
+			a.Type = p.missingType()
 		}
 		if core.IsNil(a.Value) {
 			a.Value = p.badExpr()
@@ -751,7 +752,7 @@ func (p *parser) parseAssociatedConst(documentation []*ast.Leaf, attributes []as
 	recoverId = -1
 
 	// 'const'
-	if recoverId = p.expect(lexer.Const, "expected 'const'"); recoverId >= 0 {
+	if recoverId = p.expectWord("const", "expected 'const'"); recoverId >= 0 {
 		return
 	}
 
@@ -802,7 +803,7 @@ func (p *parser) parseConst(documentation []*ast.Leaf, attributes []ast.Attribut
 		c.Range_.End = p.previous.Range.End
 
 		if core.IsNil(c.Type) {
-			c.Type = p.badType()
+			c.Type = p.missingType()
 		}
 		if core.IsNil(c.Value) {
 			c.Value = p.badExpr()
@@ -812,7 +813,7 @@ func (p *parser) parseConst(documentation []*ast.Leaf, attributes []ast.Attribut
 	recoverId = -1
 
 	// 'const'
-	if recoverId = p.expect(lexer.Const, "expected 'const'"); recoverId >= 0 {
+	if recoverId = p.expectWord("const", "expected 'const'"); recoverId >= 0 {
 		return
 	}
 
@@ -860,14 +861,14 @@ func (p *parser) parseGlobalVar(documentation []*ast.Leaf, attributes []ast.Attr
 		g.Range_.End = p.previous.Range.End
 
 		if core.IsNil(g.Type) {
-			g.Type = p.badType()
+			g.Type = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'var'
-	if recoverId = p.expect(lexer.Var, "expected 'var'"); recoverId >= 0 {
+	if recoverId = p.expectWord("var", "expected 'var'"); recoverId >= 0 {
 		return
 	}
 
@@ -918,14 +919,14 @@ func (p *parser) parseFunc(documentation []*ast.Leaf, attributes []ast.Attribute
 		f.Range_.End = p.previous.Range.End
 
 		if core.IsNil(f.Returns) {
-			f.Returns = p.badType()
+			f.Returns = p.missingType()
 		}
 	}()
 
 	recoverId = -1
 
 	// 'func'
-	if recoverId = p.expect(lexer.Func, "expected 'func'"); recoverId >= 0 {
+	if recoverId = p.expectWord("func", "expected 'func'"); recoverId >= 0 {
 		return
 	}
 
@@ -967,7 +968,7 @@ func (p *parser) parseFunc(documentation []*ast.Leaf, attributes []ast.Attribute
 func (p *parser) parseFuncSignature(allowReceiver, paramNameRequired bool) (receiver *ast.Receiver, params []*ast.Param, varArgs bool, returns ast.Type, recoverId int) {
 	defer func() {
 		if core.IsNil(returns) {
-			returns = p.badType()
+			returns = p.missingType()
 		}
 	}()
 
@@ -979,7 +980,7 @@ func (p *parser) parseFuncSignature(allowReceiver, paramNameRequired bool) (rece
 		}
 
 		// Receiver
-		if allowReceiver && (p.current.Kind == lexer.Mut || (p.current.Kind == lexer.Identifier && p.current.Text == "self")) {
+		if allowReceiver && (p.atWord("self") || (p.atWord("mut") && p.next.Kind == lexer.Identifier && p.next.Text == "self")) {
 			if receiver, recoverId = p.parseReceiver(); recoverId >= 0 {
 				return
 			}
@@ -992,7 +993,7 @@ func (p *parser) parseFuncSignature(allowReceiver, paramNameRequired bool) (rece
 		}
 
 		// Parameters
-		myRecoverId := p.pushRecoverPoint(lexer.RightParen)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightParen))
 		params, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightParen, func() (*ast.Param, int) {
 			return p.parseFuncParam(paramNameRequired)
 		})
@@ -1038,7 +1039,7 @@ func (p *parser) parseFuncSignature(allowReceiver, paramNameRequired bool) (rece
 
 	// Returns
 	if p.canStartType() {
-		myRecoverId := p.pushRecoverPoint(lexer.LeftBrace)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.LeftBrace))
 		returns, recoverId = p.parseType(false)
 		p.popRecoverPoint()
 
@@ -1066,7 +1067,7 @@ func (p *parser) parseReceiver() (r *ast.Receiver, recoverId int) {
 	recoverId = -1
 
 	// 'mut'
-	if p.current.Kind == lexer.Mut {
+	if p.atWord("mut") {
 		p.advance()
 		r.Mutable = true
 	}
@@ -1097,7 +1098,7 @@ func (p *parser) parseFuncParam(nameRequired bool) (param *ast.Param, recoverId 
 		param.Range_.End = p.previous.Range.End
 
 		if core.IsNil(param.Type) {
-			param.Type = p.badType()
+			param.Type = p.missingType()
 		}
 	}()
 
@@ -1130,7 +1131,7 @@ func (p *parser) parseTypeParams() (params []*ast.TypeParam, recoverId int) {
 	}
 
 	// Type Parameters
-	myRecoverId := p.pushRecoverPoint(lexer.RightBracket)
+	myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBracket))
 	params, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightBracket, p.parseTypeParam)
 	p.popRecoverPoint()
 

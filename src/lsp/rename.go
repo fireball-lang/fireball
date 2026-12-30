@@ -161,7 +161,7 @@ func (s *Server) Rename(ctx context.Context, params *protocol.RenameParams) (*pr
 }
 
 func isValidIdentifier(name string) bool {
-	if name == "" {
+	if name == "" || isReservedIdentifier(name) {
 		return false
 	}
 
@@ -173,4 +173,15 @@ func isValidIdentifier(name string) bool {
 	}
 
 	return l.Next().Kind == lexer.EOF
+}
+
+func isReservedIdentifier(name string) bool {
+	switch name {
+	case "true", "false", "null",
+		"var", "if", "else", "match", "while", "for", "in", "defer", "return", "break", "continue",
+		"mut", "with", "as", "or", "sizeof", "alignof", "offsetof", "typeof":
+		return true
+	default:
+		return false
+	}
 }

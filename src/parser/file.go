@@ -14,7 +14,22 @@ func (p *parser) parseFile() (f *ast.File) {
 	}()
 
 	recoverId := -1
-	p.pushRecoverPoint(lexer.Hashtag, lexer.Import, lexer.Pub, lexer.Documentation, lexer.Type, lexer.Struct, lexer.Enum, lexer.Union, lexer.Interface, lexer.Impl, lexer.Const, lexer.Var, lexer.Func)
+
+	p.pushRecoverPoint(
+		kindToken(lexer.Hashtag),
+		kindToken(lexer.Documentation),
+		wordToken("import"),
+		wordToken("pub"),
+		wordToken("type"),
+		wordToken("struct"),
+		wordToken("enum"),
+		wordToken("union"),
+		wordToken("interface"),
+		wordToken("impl"),
+		wordToken("const"),
+		wordToken("var"),
+		wordToken("func"),
+	)
 
 	// Attributes
 
@@ -42,7 +57,7 @@ func (p *parser) parseFile() (f *ast.File) {
 			attributes, _ = p.parseAttributes()
 		}
 
-		if p.current.Kind == lexer.Import {
+		if p.atWord("import") {
 			if len(documentation) != 0 {
 				p.reportError(ast.SliceRange(documentation), "documentation cannot be added on imports")
 			}
@@ -68,7 +83,7 @@ func (p *parser) parseMod() (m *ast.Mod, recoverId int) {
 	}()
 
 	// 'mod'
-	if recoverId = p.expect(lexer.Mod, "expected 'mod'"); recoverId >= 0 {
+	if recoverId = p.expectWord("mod", "expected 'mod'"); recoverId >= 0 {
 		return
 	}
 
@@ -93,7 +108,7 @@ func (p *parser) parseImport() (i *ast.Import, recoverId int) {
 	}()
 
 	// 'import'
-	if recoverId = p.expect(lexer.Import, "expected 'import'"); recoverId >= 0 {
+	if recoverId = p.expectWord("import", "expected 'import'"); recoverId >= 0 {
 		return
 	}
 
@@ -119,7 +134,7 @@ func (p *parser) parseImport() (i *ast.Import, recoverId int) {
 		}
 
 		// Symbols
-		myRecoverId := p.pushRecoverPoint(lexer.RightBrace)
+		myRecoverId := p.pushRecoverPoint(kindToken(lexer.RightBrace))
 		i.Symbols, recoverId = parseCommaList(p, lexer.Identifier, lexer.RightBrace, p.parseLeaf)
 		p.popRecoverPoint()
 
@@ -138,9 +153,9 @@ func (p *parser) parseImport() (i *ast.Import, recoverId int) {
 	}
 
 	// 'as' Alias
-	if !symbols && p.current.Kind == lexer.As {
+	if !symbols && p.atWord("as") {
 		// 'as'
-		if recoverId = p.expect(lexer.As, "expected 'as' before module alias"); recoverId >= 0 {
+		if recoverId = p.expectWord("as", "expected 'as' before module alias"); recoverId >= 0 {
 			return
 		}
 
