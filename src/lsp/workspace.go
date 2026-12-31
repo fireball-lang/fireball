@@ -87,6 +87,9 @@ func (w *Workspace) reload(s *Server, ctx context.Context) bool {
 			}
 		}
 
+		// Restore editor-owned text before parsing the rebuilt project model.
+		s.attachOpenDocuments(w)
+
 		// Initial parse
 		w.parseFiles(nil)
 	}()

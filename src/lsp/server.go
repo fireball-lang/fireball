@@ -1,7 +1,6 @@
 package lsp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fireball/ast"
@@ -31,6 +30,9 @@ type Server struct {
 
 	workspacesMutex sync.Mutex
 	workspaces      []*Workspace
+
+	documentsMutex sync.Mutex
+	documents      map[string]*openDocument
 
 	fullSemanticTokens              bool
 	definitionLinkSupport           bool
@@ -459,31 +461,19 @@ func (s *Server) reloadWorkspacesIfProjectConfigChanged(ctx context.Context, it 
 // Text document sync
 
 func (s *Server) DidOpen(ctx context.Context, params *protocol.DidOpenTextDocumentParams) error {
-	// Get file and its workspace
-	file, _ := s.getFile(params.TextDocument.URI.FsPath())
+	fsPath := params.TextDocument.URI.FsPath()
+	source := s.storeOpenDocument(fsPath, params.TextDocument.Text, params.TextDocument.Version)
+
+	// The project may still be loading. The stored document is attached when the
+	// workspace becomes available.
+	file, _ := s.getFile(fsPath)
 	if file == nil {
 		return nil
 	}
 
-	workspace := s.getWorkspace(file)
-
-	s.parseAndPublish(ctx, workspace, func() []*project.File {
-		// Set text contents
-		if src, ok := file.Source.(*Source); ok {
-			src.Apply(&protocol.TextDocumentContentChangeWholeDocument{Text: params.TextDocument.Text})
-		} else {
-			file.Source = &Source{
-				lines: bytes.SplitAfter([]byte(params.TextDocument.Text), []byte{'\n'}),
-			}
-		}
-
-		// Set document version
-		if document, ok := file.Data.(*Document); ok {
-			document.mu.Lock()
-			document.Version = params.TextDocument.Version
-			document.mu.Unlock()
-		}
-
+	s.parseAndPublish(ctx, s.getWorkspace(file), func() []*project.File {
+		file.Source = source
+		s.setDocumentVersion(file, params.TextDocument.Version)
 		return []*project.File{file}
 	})
 
@@ -491,41 +481,50 @@ func (s *Server) DidOpen(ctx context.Context, params *protocol.DidOpenTextDocume
 }
 
 func (s *Server) DidChange(ctx context.Context, params *protocol.DidChangeTextDocumentParams) error {
-	// Get file and its workspace
-	file, _ := s.getFile(params.TextDocument.URI.FsPath())
+	fsPath := params.TextDocument.URI.FsPath()
+
+	source, ok := s.changeDocument(fsPath, params.TextDocument.Version, params.ContentChanges)
+	if !ok {
+		return nil
+	}
+
+	file, _ := s.getFile(fsPath)
 	if file == nil {
 		return nil
 	}
 
-	workspace := s.getWorkspace(file)
-
-	s.parseAndPublish(ctx, workspace, func() []*project.File {
-		// Create file source if needed
-		if _, ok := file.Source.(*Source); !ok {
-			file.Source = NewSource(file.Source)
-		}
-
-		// Apply changes
-		source := file.Source.(*Source)
-		for _, change := range params.ContentChanges {
-			source.Apply(change)
-		}
-
-		// Set document version
-		if document, ok := file.Data.(*Document); ok {
-			document.mu.Lock()
-			document.Version = params.TextDocument.Version
-			document.mu.Unlock()
-		}
-
+	s.parseAndPublish(ctx, s.getWorkspace(file), func() []*project.File {
+		file.Source = source
+		s.setDocumentVersion(file, params.TextDocument.Version)
 		return []*project.File{file}
 	})
 
 	return nil
 }
 
-func (s *Server) DidClose(_ context.Context, _ *protocol.DidCloseTextDocumentParams) error {
+func (s *Server) DidClose(ctx context.Context, params *protocol.DidCloseTextDocumentParams) error {
+	fsPath := params.TextDocument.URI.FsPath()
+	s.closeDocument(fsPath)
+
+	file, _ := s.getFile(fsPath)
+	if file == nil {
+		return nil
+	}
+
+	s.parseAndPublish(ctx, s.getWorkspace(file), func() []*project.File {
+		file.Source = diskSource{path: fsPath}
+		return []*project.File{file}
+	})
+
 	return nil
+}
+
+func (s *Server) setDocumentVersion(file *project.File, version int32) {
+	if document, ok := file.Data.(*Document); ok {
+		document.mu.Lock()
+		document.Version = version
+		document.mu.Unlock()
+	}
 }
 
 func (s *Server) parseAndPublish(ctx context.Context, workspace *Workspace, mutate func() []*project.File) {

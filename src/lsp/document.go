@@ -108,3 +108,80 @@ func (s *Server) clearFileDiagnostics(ctx context.Context, file *project.File) {
 
 	document.lastDiagnostics = emptyDiagnostics
 }
+
+type openDocument struct {
+	version int32
+	source  *Source
+}
+
+func (s *Server) storeOpenDocument(path, text string, version int32) *Source {
+	source := NewSourceText(text)
+
+	s.documentsMutex.Lock()
+	defer s.documentsMutex.Unlock()
+
+	if s.documents == nil {
+		s.documents = make(map[string]*openDocument)
+	}
+
+	s.documents[path] = &openDocument{
+		version: version,
+		source:  source,
+	}
+
+	return source
+}
+
+func (s *Server) changeDocument(path string, version int32, changes []protocol.TextDocumentContentChangeEvent) (*Source, bool) {
+	s.documentsMutex.Lock()
+	defer s.documentsMutex.Unlock()
+
+	document, ok := s.documents[path]
+	if !ok || version <= document.version {
+		return nil, false
+	}
+
+	next := document.source.Clone()
+	for _, change := range changes {
+		if !next.Apply(change) {
+			return nil, false
+		}
+	}
+
+	document.source = next
+	document.version = version
+
+	return next, true
+}
+
+func (s *Server) closeDocument(path string) {
+	s.documentsMutex.Lock()
+	defer s.documentsMutex.Unlock()
+
+	delete(s.documents, path)
+}
+
+// attachOpenDocuments replaces the project files' text with the editor-owned
+// document text after a workspace reload. The caller must hold the workspace
+// lock.
+func (s *Server) attachOpenDocuments(workspace *Workspace) {
+	s.documentsMutex.Lock()
+	defer s.documentsMutex.Unlock()
+
+	for _, proj := range workspace.projMap {
+		for _, file := range proj.Files {
+			document, ok := s.documents[file.Path]
+			if !ok {
+				continue
+			}
+
+			file.Source = document.source
+
+			if data, ok := file.Data.(*Document); ok {
+				data.mu.Lock()
+				data.Version = document.version
+				data.mu.Unlock()
+			}
+		}
+	}
+}

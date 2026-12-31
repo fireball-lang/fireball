@@ -41,9 +41,23 @@ func getLspCmd() *cobra.Command {
 			server.Env.TargetOs = targetOs.Value
 			server.Env.ComputeDerived()
 
-			_, conn, client := protocol.NewServer(protocol.WithLogger(context.Background(), logger), lsp.Guarded(server), stream)
+			conn := jsonrpc2.NewConn(stream, jsonrpc2.WithCodec(lspCodec{}))
+			client := protocol.ClientDispatcher(conn)
+			ctx := protocol.WithClient(context.Background(), client)
 
 			server.Client = client
+
+			handler := protocol.ServerHandler(lsp.Guarded(server), jsonrpc2.MethodNotFoundHandler)
+			async := jsonrpc2.AsyncHandler(handler)
+
+			conn.Go(ctx, protocol.CancelHandler(func(ctx context.Context, req *jsonrpc2.Request) (any, error) {
+				switch req.Method() {
+				case protocol.MethodTextDocumentDidOpen, protocol.MethodTextDocumentDidChange, protocol.MethodTextDocumentDidClose:
+					return handler(ctx, req)
+				default:
+					return async(ctx, req)
+				}
+			}))
 
 			logger.Info("Connected")
 			<-conn.Done()
@@ -56,6 +70,34 @@ func getLspCmd() *cobra.Command {
 	cmd.Flags().VarP(&targetOs, "target", "t", "override the target OS")
 
 	return cmd
+}
+
+type lspCodec struct{}
+
+func (lspCodec) Marshal(v any) ([]byte, error) {
+	switch m := v.(type) {
+	case jsonrpc2.RawMessage:
+		if m == nil {
+			return []byte("null"), nil
+		}
+		return m, nil
+	case *jsonrpc2.RawMessage:
+		if m == nil || *m == nil {
+			return []byte("null"), nil
+		}
+		return *m, nil
+	}
+
+	return protocol.Marshal(v)
+}
+
+func (lspCodec) Unmarshal(data []byte, v any) error {
+	if p, ok := v.(*jsonrpc2.RawMessage); ok {
+		*p = append(jsonrpc2.RawMessage(nil), data...)
+		return nil
+	}
+
+	return protocol.Unmarshal(data, v)
 }
 
 type stdioRWC struct{}
