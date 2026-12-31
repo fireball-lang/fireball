@@ -14,6 +14,8 @@ import (
 )
 
 func (s *Server) Hover(ctx context.Context, params *protocol.HoverParams) (result *protocol.Hover, err error) {
+	s.waitForPath(params.TextDocument.URI.FsPath())
+
 	// Get file
 	file, locker := s.getFile(params.TextDocument.URI.FsPath())
 	if file == nil {

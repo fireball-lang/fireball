@@ -14,6 +14,8 @@ import (
 )
 
 func (s *Server) SemanticTokensFull(_ context.Context, params *protocol.SemanticTokensParams) (*protocol.SemanticTokens, error) {
+	s.waitForPath(params.TextDocument.URI.FsPath())
+
 	// Get file
 	file, locker := s.getFile(params.TextDocument.URI.FsPath())
 	if file == nil {

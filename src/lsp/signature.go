@@ -13,6 +13,8 @@ import (
 )
 
 func (s *Server) SignatureHelp(_ context.Context, params *protocol.SignatureHelpParams) (*protocol.SignatureHelp, error) {
+	s.waitForPath(params.TextDocument.URI.FsPath())
+
 	// Get file
 	file, locker := s.getFile(params.TextDocument.URI.FsPath())
 	if file == nil {

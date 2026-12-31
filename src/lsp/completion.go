@@ -37,6 +37,8 @@ type completions struct {
 }
 
 func (s *Server) Completion(_ context.Context, params *protocol.CompletionParams) (protocol.CompletionResult, error) {
+	s.waitForPath(params.TextDocument.URI.FsPath())
+
 	// Get file
 	file, locker := s.getFile(params.TextDocument.URI.FsPath())
 	if file == nil {

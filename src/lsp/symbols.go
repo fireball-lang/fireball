@@ -31,6 +31,8 @@ type symbolConsumer interface {
 }
 
 func (s *Server) DocumentSymbol(_ context.Context, params *protocol.DocumentSymbolParams) (result protocol.DocumentSymbolResult, err error) {
+	s.waitForPath(params.TextDocument.URI.FsPath())
+
 	// Get file
 	file, locker := s.getFile(params.TextDocument.URI.FsPath())
 	if file == nil {

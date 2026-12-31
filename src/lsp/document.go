@@ -109,6 +109,51 @@ func (s *Server) clearFileDiagnostics(ctx context.Context, file *project.File) {
 	document.lastDiagnostics = emptyDiagnostics
 }
 
+func (s *Server) captureDocumentVersions(workspace *Workspace) map[string]int32 {
+	s.documentsMutex.Lock()
+	defer s.documentsMutex.Unlock()
+
+	versions := make(map[string]int32, len(s.documents))
+	for _, proj := range workspace.projMap {
+		for _, file := range proj.Files {
+			if document, ok := s.documents[file.Path]; ok {
+				versions[file.Path] = document.version
+			}
+		}
+	}
+
+	return versions
+}
+
+func (s *Server) publishAnalyzedDiagnostics(ctx context.Context, workspace *Workspace, versions map[string]int32) {
+	workspace.mutex.RLock()
+	files := make([]*project.File, 0)
+	for _, proj := range workspace.projMap {
+		files = append(files, proj.Files...)
+	}
+	workspace.mutex.RUnlock()
+
+	s.documentsMutex.Lock()
+	current := make(map[string]int32, len(versions))
+	for path := range versions {
+		if document, ok := s.documents[path]; ok {
+			current[path] = document.version
+		}
+	}
+	s.documentsMutex.Unlock()
+
+	for _, file := range files {
+		version, open := versions[file.Path]
+		if open {
+			if currentVersion, stillOpen := current[file.Path]; !stillOpen || currentVersion != version {
+				continue
+			}
+		}
+
+		s.publishFileDiagnostics(ctx, file)
+	}
+}
+
 type openDocument struct {
 	version int32
 	source  *Source

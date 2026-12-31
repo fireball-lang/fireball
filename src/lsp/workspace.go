@@ -47,6 +47,10 @@ func (s *Server) openWorkspace(ctx context.Context, path string) {
 }
 
 func (w *Workspace) reload(s *Server, ctx context.Context) bool {
+	if s.parseWorker != nil {
+		s.parseWorker.invalidate(w)
+	}
+
 	// Open project
 	proj, err := project.Open(w.path)
 	if err != nil {
@@ -266,6 +270,17 @@ func (s *Server) getWorkspace(file *project.File) *Workspace {
 	}
 
 	panic("lsp.Handler.getWorkspace() - File doesn't belong to any workspace")
+}
+
+// waitForPath waits until pending analysis for the file's workspace has
+// completed. It must be called before acquiring the file's workspace lock.
+func (s *Server) waitForPath(path string) {
+	file, _ := s.getFile(path)
+	if file == nil {
+		return
+	}
+
+	s.waitForParse(s.getWorkspace(file))
 }
 
 func (s *Server) workspaceAndRoot(file *project.File) (*Workspace, symbols.Scope) {

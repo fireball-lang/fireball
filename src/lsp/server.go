@@ -34,6 +34,8 @@ type Server struct {
 	documentsMutex sync.Mutex
 	documents      map[string]*openDocument
 
+	parseWorker *parseWorker
+
 	fullSemanticTokens              bool
 	definitionLinkSupport           bool
 	completionSnippets              bool
@@ -53,6 +55,10 @@ func (s *Server) getWorkspaces() []*Workspace {
 
 func (s *Server) Initialize(ctx context.Context, params *protocol.InitializeParams) (*protocol.InitializeResult, error) {
 	s.info(ctx, "Starting")
+
+	if s.parseWorker == nil {
+		s.parseWorker = newParseWorker(s)
+	}
 
 	initOpts := make(map[string]any)
 
@@ -292,18 +298,22 @@ func (s *Server) DidCreateFiles(ctx context.Context, params *protocol.CreateFile
 			continue
 		}
 
-		s.parseAndPublish(ctx, s.getWorkspaceForProject(proj), func() []*project.File {
-			file := proj.AddFile(fullPath)
+		workspace := s.getWorkspaceForProject(proj)
 
-			if file == nil {
-				s.warn(ctx, "Failed to add file to project: '%s'", fileCreate.URI)
-				return nil
-			}
-
+		var file *project.File
+		workspace.mutex.Lock()
+		file = proj.AddFile(fullPath)
+		if file != nil {
 			file.Data = &Document{}
+		}
+		workspace.mutex.Unlock()
 
-			return []*project.File{file}
-		})
+		if file == nil {
+			s.warn(ctx, "Failed to add file to project: '%s'", fileCreate.URI)
+			continue
+		}
+
+		s.scheduleFullParse(workspace)
 	}
 
 	return nil
@@ -385,13 +395,13 @@ func (s *Server) DidDeleteFiles(ctx context.Context, params *protocol.DeleteFile
 		file, _ := s.getFile(fullPath)
 		workspace := s.getWorkspaceForProject(proj)
 
-		s.parseAndPublish(ctx, workspace, func() []*project.File {
-			if !proj.RemoveFile(fullPath) {
-				return nil
-			}
+		workspace.mutex.Lock()
+		removed := proj.RemoveFile(fullPath)
+		workspace.mutex.Unlock()
 
-			return nil
-		})
+		if removed {
+			s.scheduleFullParse(workspace)
+		}
 
 		if file != nil {
 			s.clearFileDiagnostics(ctx, file)
@@ -420,13 +430,13 @@ func (s *Server) deleteFilesUnder(ctx context.Context, dir string) {
 				continue
 			}
 
-			s.parseAndPublish(ctx, workspace, func() []*project.File {
-				for _, file := range removed {
-					proj.RemoveFile(file.Path)
-				}
+			workspace.mutex.Lock()
+			for _, file := range removed {
+				proj.RemoveFile(file.Path)
+			}
+			workspace.mutex.Unlock()
 
-				return nil
-			})
+			s.scheduleFullParse(workspace)
 
 			for _, file := range removed {
 				s.clearFileDiagnostics(ctx, file)
@@ -471,12 +481,13 @@ func (s *Server) DidOpen(ctx context.Context, params *protocol.DidOpenTextDocume
 		return nil
 	}
 
-	s.parseAndPublish(ctx, s.getWorkspace(file), func() []*project.File {
-		file.Source = source
-		s.setDocumentVersion(file, params.TextDocument.Version)
-		return []*project.File{file}
-	})
+	workspace := s.getWorkspace(file)
+	workspace.mutex.Lock()
+	file.Source = source
+	s.setDocumentVersion(file, params.TextDocument.Version)
+	workspace.mutex.Unlock()
 
+	s.scheduleParse(workspace, file)
 	return nil
 }
 
@@ -493,12 +504,13 @@ func (s *Server) DidChange(ctx context.Context, params *protocol.DidChangeTextDo
 		return nil
 	}
 
-	s.parseAndPublish(ctx, s.getWorkspace(file), func() []*project.File {
-		file.Source = source
-		s.setDocumentVersion(file, params.TextDocument.Version)
-		return []*project.File{file}
-	})
+	workspace := s.getWorkspace(file)
+	workspace.mutex.Lock()
+	file.Source = source
+	s.setDocumentVersion(file, params.TextDocument.Version)
+	workspace.mutex.Unlock()
 
+	s.scheduleParse(workspace, file)
 	return nil
 }
 
@@ -511,11 +523,12 @@ func (s *Server) DidClose(ctx context.Context, params *protocol.DidCloseTextDocu
 		return nil
 	}
 
-	s.parseAndPublish(ctx, s.getWorkspace(file), func() []*project.File {
-		file.Source = diskSource{path: fsPath}
-		return []*project.File{file}
-	})
+	workspace := s.getWorkspace(file)
+	workspace.mutex.Lock()
+	file.Source = diskSource{path: fsPath}
+	workspace.mutex.Unlock()
 
+	s.scheduleParse(workspace, file)
 	return nil
 }
 
@@ -525,23 +538,4 @@ func (s *Server) setDocumentVersion(file *project.File, version int32) {
 		document.Version = version
 		document.mu.Unlock()
 	}
-}
-
-func (s *Server) parseAndPublish(ctx context.Context, workspace *Workspace, mutate func() []*project.File) {
-	// Release the lock even if parsing panics, otherwise the workspace is wedged
-	// forever and every later request blocks on it.
-	func() {
-		workspace.mutex.Lock()
-		defer workspace.mutex.Unlock()
-
-		var files []*project.File
-
-		if mutate != nil {
-			files = mutate()
-		}
-
-		workspace.parseFiles(files)
-	}()
-
-	s.publishDiagnostics(ctx)
 }
