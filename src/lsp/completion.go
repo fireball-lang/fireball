@@ -299,35 +299,47 @@ func (c *completions) Imported(imp *ast.Import) {
 	c.ImportedSymbols(imp)
 }
 
-func (c *completions) ImportedModule(imp *ast.Import) {
-	name := imp.Path[len(imp.Path)-1].Token.Text
+func (c *completions) importedModuleItem(imp *ast.Import) protocol.CompletionItem {
+	path := validLeaves(imp.Path)
+	name := path[len(path)-1].Token.Text
 
 	if imp.Alias != nil {
 		name = imp.Alias.Token.Text
 	}
 
-	var detail strings.Builder
-
-	for i, name := range validLeaves(imp.Path) {
+	detail := strings.Builder{}
+	for i, leaf := range path {
 		if i > 0 {
 			detail.WriteString("::")
 		}
 
-		detail.WriteString(name.Token.Text)
+		detail.WriteString(leaf.Token.Text)
 	}
 
-	c.Add(c.moduleItem(name, detail.String()))
+	return c.moduleItem(name, detail.String())
+}
+
+func (c *completions) ImportedModule(imp *ast.Import) {
+	c.Add(c.importedModuleItem(imp))
 }
 
 func (c *completions) ImportedSymbols(imp *ast.Import) {
+	c.importedSymbolDecls(imp, symbols.Type|symbols.Variable|symbols.Function)
+}
+
+func (c *completions) importedSymbolDecls(imp *ast.Import, domain symbols.Domain) {
 	importScope, ok := sema.GetScope(c.root, imp.Path)
 	if !ok {
 		return
 	}
 
-	for _, name := range imp.Symbols {
-		symbol, ok := importScope.GetSymbol(symbols.Type|symbols.Variable|symbols.Function, name.Token.Text)
-		if !ok {
+	sameModule := slices.EqualFunc(validLeaves(imp.Path), c.file.Ast.Mod.Path, func(a, b *ast.Leaf) bool {
+		return a.Token.Text == b.Token.Text
+	})
+
+	for _, name := range validLeaves(imp.Symbols) {
+		symbol, ok := importScope.GetSymbol(domain, name.Token.Text)
+		if !ok || (!symbol.Public && !sameModule) {
 			continue
 		}
 
@@ -442,11 +454,9 @@ func (c *completions) Identifier(id *ast.Identifier) {
 	}
 
 	// Module scope
-	if scope, ok := sema.GetScope(c.root, prefix); ok {
-		if module, ok := scope.(*project.Module); ok {
-			c.NamespaceModule(module, prefix, false)
-			return
-		}
+	if module, ok := c.moduleForPrefix(prefix); ok {
+		c.NamespaceModule(module, false)
+		return
 	}
 
 	// Type scope
@@ -455,11 +465,9 @@ func (c *completions) Identifier(id *ast.Identifier) {
 	}
 }
 
-func (c *completions) NamespaceModule(module *project.Module, prefix []*ast.Leaf, typesOnly bool) {
+func (c *completions) NamespaceModule(module *project.Module, typesOnly bool) {
 	// Private symbols can only be accessed from the file's own module
-	sameModule := slices.EqualFunc(prefix, c.file.Ast.Mod.Path, func(a, b *ast.Leaf) bool {
-		return a.Token.Text == b.Token.Text
-	})
+	sameModule := c.moduleIsCurrent(module)
 
 	// Submodules
 	for _, child := range module.Children {
@@ -468,6 +476,75 @@ func (c *completions) NamespaceModule(module *project.Module, prefix []*ast.Leaf
 
 	// Symbols
 	c.ModuleSymbol(module, sameModule, typesOnly)
+}
+
+// moduleForPrefix resolves a qualified path through module imports first, then
+// through the root scope. Sema resolves imported module aliases before modules
+// in the root scope, so alias completion must do the same.
+func (c *completions) moduleForPrefix(prefix []*ast.Leaf) (*project.Module, bool) {
+	if len(prefix) == 0 {
+		return nil, false
+	}
+
+	for _, imp := range c.file.Ast.Imports {
+		if len(imp.Symbols) != 0 {
+			continue
+		}
+
+		path := validLeaves(imp.Path)
+		if len(path) == 0 {
+			continue
+		}
+
+		alias := path[len(path)-1]
+		if imp.Alias != nil {
+			alias = imp.Alias
+		}
+
+		if alias.Token.Text != prefix[0].Token.Text {
+			continue
+		}
+
+		fullPath := make([]*ast.Leaf, 0, len(path)+len(prefix)-1)
+		fullPath = append(fullPath, path...)
+		fullPath = append(fullPath, prefix[1:]...)
+
+		scope, ok := sema.GetScope(c.root, fullPath)
+		if !ok {
+			return nil, false
+		}
+
+		module, ok := scope.(*project.Module)
+		return module, ok
+	}
+
+	scope, ok := sema.GetScope(c.root, prefix)
+	if !ok {
+		return nil, false
+	}
+
+	module, ok := scope.(*project.Module)
+	return module, ok
+}
+
+func (c *completions) moduleIsCurrent(module *project.Module) bool {
+	var path []string
+
+	for m := module; m != nil; m = m.Parent {
+		path = append([]string{m.Name}, path...)
+	}
+
+	if len(path) != len(c.file.Ast.Mod.Path) {
+		return false
+	}
+
+	for i, leaf := range c.file.Ast.Mod.Path {
+		if leaf.Token.Text != path[i] {
+			return false
+		}
+	}
+
+	return true
 }
 
 // Types ('var x: Poi|')
@@ -916,25 +993,15 @@ func (c *completions) Types(typ ast.Type) {
 		}
 	}
 
-	// Imported types
+	// Imported types. Module imports only bind the module alias, while symbol
+	// imports bind the listed names directly, matching sema's imports scope.
 	for _, imp := range c.file.Ast.Imports {
-		path := validLeaves(imp.Path)
-
-		scope, ok := sema.GetScope(c.root, path)
-		if !ok {
+		if len(imp.Symbols) == 0 {
+			c.Add(c.importedModuleItem(imp))
 			continue
 		}
 
-		module, ok := scope.(*project.Module)
-		if !ok {
-			continue
-		}
-
-		sameModule := slices.EqualFunc(path, c.file.Ast.Mod.Path, func(a, b *ast.Leaf) bool {
-			return a.Token.Text == b.Token.Text
-		})
-
-		c.ModuleSymbol(module, sameModule, true)
+		c.importedSymbolDecls(imp, symbols.Type)
 	}
 
 	// Primitives
@@ -993,11 +1060,9 @@ func (c *completions) InitializerCasePath(target *ast.IdentifierType) bool {
 }
 
 func (c *completions) TypePath(prefix []*ast.Leaf) {
-	if scope, ok := sema.GetScope(c.root, prefix); ok {
-		if module, ok := scope.(*project.Module); ok {
-			c.NamespaceModule(module, prefix, true)
-			return
-		}
+	if module, ok := c.moduleForPrefix(prefix); ok {
+		c.NamespaceModule(module, true)
+		return
 	}
 
 	if typ, ok := c.typePathType(prefix); ok {
